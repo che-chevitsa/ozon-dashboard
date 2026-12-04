@@ -139,6 +139,19 @@ h1{font-family:var(--mono);font-size:18px;font-weight:600;letter-spacing:-0.02em
 .ny-cap{font-family:var(--font);font-size:11px;color:var(--muted);}
 .ny-note{font-size:12px;line-height:1.55;color:var(--muted);margin-top:10px;}
 .ny-fold{font-family:var(--font);font-size:11px;color:var(--accent);cursor:pointer;margin-top:10px;}
+/* Отметка «срок изменился» в таблице кластеров: кнопка по виду, но не по весу — рядом
+   с подписями источника, поэтому рамка пунктиром, а не полноценный chip. */
+.lead-trend{font-family:var(--mono);font-size:12px;cursor:pointer;padding:1px 6px;border-radius:6px;
+  border:1px dashed currentColor;white-space:nowrap;}
+/* Фиксированные колонки удобны на широком экране, но на телефоне строка уезжала за край
+   вместе с названием кластера. Там отпускаем ширины и даём имени свою строку. */
+.lead-row .lead-name{font-size:13px;min-width:200px;}
+.lead-row .lead-days{font-size:13px;min-width:70px;}
+@media(max-width:640px){
+  .pick-row.lead-row{flex-wrap:wrap;}
+  .lead-row .lead-name{flex:1 1 100%;min-width:0;}
+  .lead-row .lead-days{min-width:0;}
+}
 .ap-row{display:grid;grid-template-columns:minmax(120px,1.4fr) minmax(90px,1.2fr) minmax(120px,1.2fr) 92px 30px;gap:10px;align-items:center;
   font-size:13px;padding:7px 0;border-bottom:1px solid var(--border);}
 .ap-cl{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
@@ -437,7 +450,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   <header>
     <h1>supply.dashboard</h1>
     <span class="tag">ozon FBO/FBS</span>
-    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.220</span>
+    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.222</span>
     <div class="header-right" id="reset-wrap" style="display:none">
       <div class="period-tabs">
         <button class="period-tab" onclick="setPeriod(7)">7 дн</button>
@@ -830,6 +843,35 @@ function leadDays(cluster){
   const base=leadBaseline();
   return {days:base||LEAD_DEFAULT,kind:'guess',n:0,
     from:base?'медиана по кластерам, куда уже возили':'значение по умолчанию'};
+}
+/* Сроки у Ozon меняются: склад переезжает, маршрут удлиняется, в сезон всё едет дольше.
+   Медиана по всей истории такой сдвиг прячет — одна свежая поставка не перевесит десять
+   прежних. Поэтому отдельно считаем последние три поставки и сравниваем с теми, что были
+   до них: если расходятся на два дня и больше, это и есть «срок изменился».
+   Берём три, а не одну: одна поставка может попасть в праздники или в сбой склада. */
+const LEAD_FRESH=3, LEAD_TREND_MIN=2;
+function leadTrend(cluster){
+  const rec=getLeadData()[leadKey(cluster)];
+  const p=leadPick(rec);                       // один источник: акты с датами не смешиваем
+  if(p.list.length<LEAD_FRESH+2) return null;
+  const fresh=p.list.slice(-LEAD_FRESH), prev=p.list.slice(0,-LEAD_FRESH);
+  const f=median(fresh.map(x=>x.days)), o=median(prev.map(x=>x.days));
+  if(Math.abs(f-o)<LEAD_TREND_MIN) return null;
+  // Срок уже и так свежий — ручной или совпал с медианой: сообщать не о чем.
+  if(leadDays(cluster).days===f) return null;
+  return {fresh:f,prev:o,n:fresh.length,nPrev:prev.length,src:p.src,
+    at:(fresh[fresh.length-1]||{}).at||''};
+}
+// Сколько кластеров разъехалось со своей медианой — заголовок сверки.
+function leadTrendCount(list){ return (list||[]).filter(c=>leadTrend(c)).length; }
+function leadDateShort(v){
+  const t=Date.parse(v||''); if(!t) return '';
+  return new Date(t).toLocaleDateString('ru-RU',{day:'numeric',month:'short'});
+}
+function leadAgo(ts){
+  if(!ts) return '';
+  const d=Math.floor((Date.now()-ts)/86400000);
+  return d<=0?'сегодня':d===1?'вчера':d+' '+pkPlural(d,'день','дня','дней')+' назад';
 }
 /** Разбор заявок: таймслот → дата прибытия. Возвращает и причины, по которым не вышло:
  *  молчаливый ноль ни о чём не говорит, а поводов ровно три — нет даты отгрузки, нет даты
@@ -1951,13 +1993,15 @@ async function ozonCargoTexts(orderId,ids,supplyId){
 }
 // Подпись рисуем картинкой: встроенные шрифты pdf-lib не знают кириллицу.
 // Чёрная и очень мелкая — термопринтер печатает без полутонов, серое рассыпалось бы в точки.
-async function ozonStampPng(doc,text){
-  // 5 pt обычным начертанием: термопечать растекается, и полужирный на таком размере слипается.
-  // Небольшой разгон между буквами — по той же причине.
-  const scale=12, fs=5;                    // рисуем в 12× и уменьшаем — чтобы не мылилось
+async function ozonStampPng(doc,text,fs){
+  // Обычное начертание: термопечать растекается, и полужирный на мелком размере слипается.
+  // Небольшой разгон между буквами — по той же причине. Размер приходит от этикетки:
+  // в пустой полосе под текстом места хватает, и подпись там крупнее, чем была в углу.
+  const scale=12;                          // рисуем в 12× и уменьшаем — чтобы не мылилось
+  fs=fs||5;
   const font=`400 ${fs*scale}px "Golos Text","Segoe UI",Arial,sans-serif`;
   const c=document.createElement('canvas'), ctx=c.getContext('2d');
-  const setup=g=>{ g.font=font; try{ g.letterSpacing=(scale*0.25)+'px'; }catch{} };
+  const setup=g=>{ g.font=font; try{ g.letterSpacing=(scale*fs*0.05)+'px'; }catch{} };
   setup(ctx);
   c.width=Math.ceil(ctx.measureText(text).width)+scale*4;
   c.height=Math.ceil(fs*scale*1.4);
@@ -1966,7 +2010,7 @@ async function ozonStampPng(doc,text){
   // Термопринтер раздувает каждую точку, поэтому буквы подтачиваем заранее: обводим тот же
   // контур в режиме стирания. Шрифта легче 400 у нас нет, а так штрих тоньше при той же форме.
   ctx.globalCompositeOperation='destination-out';
-  ctx.lineWidth=scale*0.12; ctx.lineJoin='round';
+  ctx.lineWidth=scale*fs*0.024; ctx.lineJoin='round';
   ctx.strokeText(text,scale*2,c.height/2);
   ctx.globalCompositeOperation='source-over';
   return {png:await doc.embedPng(c.toDataURL('image/png')),w:c.width/scale,h:c.height/scale};
@@ -1992,10 +2036,22 @@ async function ozonLabelsPdf(parts){
     for(const p of pages){
       out.addPage(p);
       if(!part.text) continue;
-      if(!stamps[part.text]) stamps[part.text]=await ozonStampPng(out,part.text);
-      const {png,w,h}=stamps[part.text];
+      /* Куда ставить подпись. Раньше — в правый верхний угол, и пока этикетка печаталась
+         по-старому, там было пусто. Теперь текст Ozon развёрнут боком и упирается в угол
+         с иконкой: подпись налезает на чёрное и читается плохо. Зато между последней
+         строкой Ozon и штрихкодом остаётся широкая пустая полоса — туда и ставим,
+         по центру, в чистую полосу под штрихкодом: по замерам этикетки это единственное
+         место во всю ширину, где ничего не напечатано.
+         Размер считаем от ширины этикетки, а не фиксируем: на узкой он останется мелким,
+         на обычной — втрое крупнее прежних пяти пунктов. */
       const sz=p.getSize();
-      p.drawImage(png,{x:sz.width-w-6,y:sz.height-h-6,width:w,height:h});
+      const fs=Math.max(5,Math.min(12,Math.round(sz.width*0.05)));
+      const key=part.text+'@'+fs;
+      if(!stamps[key]) stamps[key]=await ozonStampPng(out,part.text,fs);
+      const {png,w,h}=stamps[key];
+      const k=Math.min(1,(sz.width-12)/w);          // длинная подпись ужимается по ширине
+      const dw=w*k, dh=h*k;
+      p.drawImage(png,{x:(sz.width-dw)/2,y:sz.height*0.025,width:dw,height:dh});
     }
   }
   return new Blob([await out.save()],{type:'application/pdf'});
@@ -3221,21 +3277,30 @@ function leadBlockHtml(){
       :l.kind==='rough'?`<span style="color:var(--amber)">по дате завершения заявки · ${l.n} — срок с запасом</span>`
       :l.kind==='manual'?`<span style="color:var(--accent)">задано вручную${l.n?' · своих поставок '+l.n:''}</span>`
       :`<span style="color:var(--amber)">оценка · ${escHtml(l.from||'')}</span>`;
-    return `<div class="pick-row" style="cursor:default">
-      <span style="font-size:13px;min-width:200px">${escHtml(c)}</span>
-      <span class="mono" style="font-size:13px;min-width:70px">${l.days} дн</span>
+    const tr=leadTrend(c);
+    // Отметка кликабельна: один раз нажал — и срок по кластеру стал свежим, как ручной.
+    const trend=tr?`<span class="lead-trend" style="color:${tr.fresh>tr.prev?'var(--amber)':'var(--green)'}"
+      onclick="leadSetManual('${escHtml(c)}',${tr.fresh})"
+      title="${escHtml(`По ${tr.nPrev} прежним поставкам — ${tr.prev} дн, по последним ${tr.n} — ${tr.fresh} дн${tr.at?' (последняя '+leadDateShort(tr.at)+')':''}. ${tr.fresh>tr.prev?'Стало дольше':'Стало быстрее'}. Нажми, чтобы считать по свежим.`)}">${tr.prev} → ${tr.fresh} дн</span>`:'';
+    return `<div class="pick-row lead-row" style="cursor:default">
+      <span class="lead-name">${escHtml(c)}</span>
+      <span class="mono lead-days">${l.days} дн</span>
       <span class="pick-sub">${mark}</span>
+      ${trend}
       <input class="fld" style="width:72px;margin-left:auto" type="number" min="1" max="120" placeholder="свой"
         value="${(data[leadKey(c)]&&data[leadKey(c)].manual)||''}"
         onchange="leadSetManual('${escHtml(c)}',this.value)" title="задать срок вручную, пусто — считать по поставкам">
     </div>`;
   }).join('');
-  return `<details style="margin-top:12px"><summary style="cursor:pointer;font-size:12px;color:var(--muted)">Сроки доставки до кластеров</summary>
-    <div class="hint" style="margin:8px 0 10px">Срок считается по своим поставкам: от таймслота до даты прибытия на склад, которую отдаёт Ozon. Он прибавляется к периоду в расчёте «нужно отправить», поэтому в дальние кластеры дашборд просит больше и раньше.</div>
+  const scanAt=Number(localStorage.getItem(LS_LEAD_SCAN)||0);
+  const changed=leadTrendCount(all);
+  return `<details style="margin-top:12px"><summary style="cursor:pointer;font-size:12px;color:var(--muted)">Сроки доставки до кластеров${changed?` · <span style="color:var(--amber)">изменились у ${changed}</span>`:''}</summary>
+    <div class="hint" style="margin:8px 0 10px">Срок считается по своим поставкам: от таймслота до даты прибытия на склад, которую отдаёт Ozon. Он прибавляется к периоду в расчёте «нужно отправить», поэтому в дальние кластеры дашборд просит больше и раньше. Своего срока доставки Ozon не публикует, так что сверять можно только по заявкам.</div>
+    ${changed?`<div class="alert amber" style="margin-bottom:10px">У ${changed} ${pkPlural(changed,'кластера','кластеров','кластеров')} последние поставки идут не так, как медиана по всей истории. В строке видно «было → стало»; нажми на эту отметку, чтобы поставить срок по свежим поставкам.</div>`:''}
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
-      <button class="btn accent" ${st.busy?'disabled':''} onclick="leadScanHistory(12)">${st.busy?'читаю историю…':'собрать по истории заявок'}</button>
+      <button class="btn accent" ${st.busy?'disabled':''} onclick="leadScanHistory(12)">${st.busy?'читаю историю…':'сверить по заявкам Ozon'}</button>
       <button class="btn" ${(leadDiag&&leadDiag.busy)?'disabled':''} onclick="leadDiagRun()">${(leadDiag&&leadDiag.busy)?'смотрю…':'что отдаёт Ozon'}</button>
-      <span class="hint">${escHtml(st.msg||'')}</span>
+      <span class="hint">${escHtml(st.msg||'')||(scanAt?'последняя сверка '+leadAgo(scanAt)+' · дашборд сам проходит историю раз в неделю':'историю ещё не читали')}</span>
       ${st.error?`<span style="font-size:12px;color:var(--red)">${escHtml(st.error)}</span>`:''}
     </div>
     ${leadDiag&&!leadDiag.busy?`<div style="margin-bottom:12px">
