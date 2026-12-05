@@ -450,7 +450,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   <header>
     <h1>supply.dashboard</h1>
     <span class="tag">ozon FBO/FBS</span>
-    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.222</span>
+    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.223</span>
     <div class="header-right" id="reset-wrap" style="display:none">
       <div class="period-tabs">
         <button class="period-tab" onclick="setPeriod(7)">7 дн</button>
@@ -2043,9 +2043,10 @@ async function ozonLabelsPdf(parts){
          по центру, в чистую полосу под штрихкодом: по замерам этикетки это единственное
          место во всю ширину, где ничего не напечатано.
          Размер считаем от ширины этикетки, а не фиксируем: на узкой он останется мелким,
-         на обычной — втрое крупнее прежних пяти пунктов. */
+         на обычной — немного крупнее прежних пяти пунктов, но мельче цифр штрихкода,
+         чтобы подпись не спорила с самой этикеткой. */
       const sz=p.getSize();
-      const fs=Math.max(5,Math.min(12,Math.round(sz.width*0.05)));
+      const fs=Math.max(5,Math.min(9,Math.round(sz.width*0.035)));
       const key=part.text+'@'+fs;
       if(!stamps[key]) stamps[key]=await ozonStampPng(out,part.text,fs);
       const {png,w,h}=stamps[key];
