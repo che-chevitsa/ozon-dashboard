@@ -476,7 +476,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   <header>
     <h1>supply.dashboard</h1>
     <span class="tag">ozon FBO/FBS</span>
-    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.225</span>
+    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.226</span>
     <span id="shop-wrap"></span>
     <div class="header-right" id="reset-wrap" style="display:none">
       <div class="period-tabs">
@@ -731,6 +731,33 @@ function addKnownArticles(list){
   (list||[]).forEach(a=>{
     if(!ALL_ARTICLES.includes(a)&&!(CUSTOM_ARTS[a]&&CUSTOM_ARTS[a].off===true)) ALL_ARTICLES.push(a);
   });
+}
+/* ===== ОДИН ТОВАР В ДВУХ КАБИНЕТАХ =====
+   У второго магазина на тот же товар свой артикул. Укладки, названия, типы коробок, версии
+   и задание упаковщику заведены на артикул первого — заводить их заново значит вести две
+   разные настройки одного и того же товара и однажды их разойтись.
+   Поэтому чужой артикул переводится в «главный» на входе (остатки, справочник Ozon) и
+   обратно на выходе (в кабинет запрос уходит по его собственному артикулу). Внутри
+   дашборда товар всегда один.
+   Остатки при этом НЕ складываются: кабинеты разные, коробки из одного в другой не
+   переложишь — в планировании каждый магазин считается сам по себе. */
+const LS_ART_LINK='ozon_art_link';      // общий ключ: {<id магазина>:{<свой артикул>:<главный>}}
+function getArtLinks(){ try{ const v=JSON.parse(LS.get(LS_ART_LINK)||'{}'); return (v&&typeof v==='object'&&!Array.isArray(v))?v:{}; }catch{ return {}; } }
+function saveArtLinks(m){ LS.set(LS_ART_LINK,JSON.stringify(m)); scheduleSave&&scheduleSave(); }
+function shopLinks(id){ const m=getArtLinks()[id||activeShopId()]; return (m&&typeof m==='object')?m:{}; }
+/** Артикул магазина → главный артикул дашборда. Главный остаётся собой. */
+function artCanon(a,id){ const s=String(a==null?'':a).trim(); return shopLinks(id)[s]||s; }
+/** Главный артикул → как он называется в кабинете этого магазина. */
+function artOffer(a,id){
+  const m=shopLinks(id), s=String(a==null?'':a).trim();
+  for(const own in m) if(m[own]===s) return own;
+  return s;
+}
+/** Строки остатков под главными артикулами. Связь, заведённая позже, применяется сама. */
+function canonRows(rows,id){
+  const m=shopLinks(id);
+  if(!Object.keys(m).length) return rows||[];
+  return (rows||[]).map(r=>(r&&m[r.article])?{...r,article:m[r.article]}:r);
 }
 function artName(art){ return NAMES[art]||(CUSTOM_ARTS[art]||{}).name||art; }
 // Названия для упаковщиков (картинка, текст, превью). В остальном дашборде и в ключах продаж — прежние имена.
@@ -1190,14 +1217,15 @@ async function ozonSkuMap(offers){
   const map={};
   for(let i=0;i<offers.length;i+=200){
     const res=await ozonApi('/v3/product/info/list',{offer_id:offers.slice(i,i+200)});
-    (res.items||[]).forEach(it=>{ map[it.offer_id]={sku:it.sku,name:it.name,barcode:(it.barcodes||[])[0]||''}; });
+    (res.items||[]).forEach(it=>{ map[artCanon(it.offer_id)]={sku:it.sku,name:it.name,barcode:(it.barcodes||[])[0]||'',offer:it.offer_id}; });
   }
   return map;
 }
 /** Добавляет незнакомые артикулы в список дашборда. Возвращает, сколько добавилось. */
 function ozonAddArticles(list){
   let added=0;
-  (list||[]).forEach(a=>{ const art=String(a||'').trim(); if(art&&!ALL_ARTICLES.includes(art)){ ALL_ARTICLES.push(art); added++; } });
+  // Связанный артикул уже есть в списке под главным именем — второй плиткой он не появится.
+  (list||[]).forEach(a=>{ const art=artCanon(a); if(art&&!ALL_ARTICLES.includes(art)){ ALL_ARTICLES.push(art); added++; } });
   if(added){ refreshFocus(); scheduleSave&&scheduleSave(); }
   return added;
 }
@@ -1299,7 +1327,7 @@ async function ozonRefresh(){
       const offers=await ozonCatalogOffers();
       const added=ozonAddArticles(offers);
       if(added) ozonSetStatus('Нашлись новые товары: '+added+' — загружаю карточки…');
-      cache.skus=await ozonSkuMap(offers.length?offers:ALL_ARTICLES);
+      cache.skus=await ozonSkuMap(offers.length?offers:ALL_ARTICLES.map(a=>artOffer(a)));
     }catch(e){ errors.push('товары: '+e.message); }
 
     ozonSetStatus('Загружаю заявки на поставку…');
@@ -1370,9 +1398,9 @@ async function ozonLoadStocks(){
       const offers=await ozonCatalogOffers();
       ozonAddArticles(offers);
       const cache=getOzonCache(), known=cache.skus||{};
-      const missing=offers.filter(a=>!known[a]);
+      const missing=offers.filter(a=>!known[artCanon(a)]);
       if(missing.length||!Object.keys(known).length){
-        const map=await ozonSkuMap(missing.length?missing:(offers.length?offers:ALL_ARTICLES));
+        const map=await ozonSkuMap(missing.length?missing:(offers.length?offers:ALL_ARTICLES.map(a=>artOffer(a))));
         cache.skus={...known,...map};
         saveOzonCache(cache);
       }
@@ -1391,7 +1419,7 @@ async function ozonLoadStocks(){
     // строки приходят по складам — складываем по паре товар + кластер
     const rows={};
     items.forEach(x=>{
-      const art=skuToArt[String(x.sku)]||x.offer_id;
+      const art=skuToArt[String(x.sku)]||artCanon(x.offer_id);
       const cluster=x.cluster_name||'';
       if(!art||!cluster)return;
       const k=art+'|'+cluster;
@@ -1592,7 +1620,8 @@ async function ozonFetchOrderItems(orderId){
       const r=await ozonApi('/v1/supply-order/bundle',body);
       const items=r.items||r.result||[];
       items.forEach(it=>{
-        const art=(it.offer_id&&ALL_ARTICLES.includes(it.offer_id))?it.offer_id:skuToArt[String(it.sku||'')];
+        const canon=artCanon(it.offer_id);
+        const art=(canon&&ALL_ARTICLES.includes(canon))?canon:skuToArt[String(it.sku||'')];
         const qty=it.quantity||it.quantity_total||it.qty||0;
         const name=art?artName(art):(it.offer_id||it.name||('sku '+(it.sku||'?')));
         if(qty) by[name]=(by[name]||0)+qty;
@@ -3083,6 +3112,7 @@ function applyStateFile(rec){
   if(rec.packRules) put(LS_PACK_RULES,rec.packRules);
   if(rec.packVariants&&typeof rec.packVariants==='object') put(LS_VARIANTS,rec.packVariants);
   if(rec.packLabels) put(LS_PACK_LABELS,rec.packLabels);
+  if(rec.artLinks) put(LS_ART_LINK,rec.artLinks);
   if(Array.isArray(rec.packers)&&rec.packers.length) put(LS_PACKERS,rec.packers);
   if(rec.packAssign) put(LS_PACK_ASSIGN,rec.packAssign);
   if(typeof rec.packWho==='string') put(LS_PACK_WHO,rec.packWho);
@@ -3183,9 +3213,13 @@ async function restoreBackup(input){
    галочки живут в глобальных переменных, которые собираются при запуске. Перерисовкой их
    пришлось бы пересобирать по одной и однажды забыть — а перезагрузка начинает с чистого
    листа и показывает ровно тот магазин, который выбран. */
-function openShops(){ renderShops(); const d=document.getElementById('shops-dlg'); if(d&&!d.open) d.showModal(); }
+let shopsLinkFor=null;                  // открыт экран связи товаров этого магазина
+function openShops(){ shopsLinkFor=null; renderShops(); const d=document.getElementById('shops-dlg'); if(d&&!d.open) d.showModal(); }
 function closeShops(){ const d=document.getElementById('shops-dlg'); if(d&&d.open) d.close(); }
-function renderShops(){ const el=document.getElementById('shops-body'); if(el) el.innerHTML=shopsHtml(); }
+function renderShops(){
+  const el=document.getElementById('shops-body');
+  if(el) el.innerHTML=shopsLinkFor?shopsLinkHtml(shopsLinkFor):shopsHtml();
+}
 function shopsHtml(){
   const act=activeShopId();
   const rows=getShops().map(s=>{
@@ -3197,13 +3231,14 @@ function shopsHtml(){
       <span style="font-size:14px">🏪</span>
       <span style="flex:1 1 auto;min-width:0">
         <b style="font-size:13px">${escHtml(s.name)}</b>${on?' <span class="ny-cap">· сейчас открыт</span>':''}
-        <span style="display:block;font-size:11px;color:var(--muted);margin-top:2px">${keys} · строк остатков ${rows2} · отправок ${adj}</span>
+        <span style="display:block;font-size:11px;color:var(--muted);margin-top:2px">${keys} · строк остатков ${rows2} · отправок ${adj}${s.id===MAIN_SHOP?'':' · товаров связано '+Object.keys(shopLinks(s.id)).length}</span>
       </span>
+      ${s.id===MAIN_SHOP?'':`<span class="shop-act" onclick="event.stopPropagation();openShopLinks('${escHtml(s.id)}')" title="Один товар в двух кабинетах заведён под разными артикулами — свяжи их, чтобы не вводить укладки второй раз">связать товары</span>`}
       <span class="shop-act" onclick="event.stopPropagation();renameShop('${escHtml(s.id)}')">переименовать</span>
       ${s.id===MAIN_SHOP?'':`<span class="shop-act" onclick="event.stopPropagation();removeShop('${escHtml(s.id)}')" title="Удалить магазин вместе с его остатками, продажами и отправками">отключить</span>`}
     </div>`;
   }).join('');
-  return `<div class="hint" style="margin-bottom:10px">Общее у магазинов: товары, укладки, транспортные коробки, упаковщики и заметки — склад и люди одни. Своё у каждого: ключ Ozon, остатки, продажи, отправки, заявки и сроки доставки.</div>
+  return `<div class="hint" style="margin-bottom:10px">Общее у магазинов: товары, укладки, транспортные коробки, упаковщики и заметки — склад и люди одни. Своё у каждого: ключ Ozon, остатки, продажи, отправки, заявки и сроки доставки. Если один товар заведён в кабинетах под разными артикулами — свяжи их, и настройки возьмутся от главного.</div>
     ${rows}
     <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
       <div class="ny-cap" style="margin-bottom:6px">Подключить ещё магазин</div>
@@ -3213,6 +3248,138 @@ function shopsHtml(){
       </div>
       <div class="hint" style="margin-top:8px">Дашборд переключится на новый магазин и попросит ключ Ozon от его кабинета — как при первом запуске. Измеренные сроки доставки перенесутся как отправная точка: склад тот же, дорога та же.</div>
     </div>`;
+}
+/* ===== ЭКРАН СВЯЗИ ТОВАРОВ =====
+   Что показываем: все артикулы, которые дашборд видел у этого кабинета — из его справочника
+   Ozon (там есть названия) и из его остатков. Связанные показываем под их собственным
+   артикулом, а не под главным: человек сверяется с кабинетом, а там имя своё. */
+function shopArticles(id){
+  const link=shopLinks(id), rev={};
+  Object.entries(link).forEach(([own,canon])=>{ rev[canon]=own; });
+  const names=new Map();
+  let skus={};
+  try{ skus=(JSON.parse(LS.getOf('ozon_api_cache',id)||'{}')||{}).skus||{}; }catch(e){}
+  Object.entries(skus).forEach(([art,s])=>{ names.set((s&&s.offer)||art,(s&&s.name)||''); });
+  let rows=[];
+  try{ rows=JSON.parse(LS.getOf(LS_RAWDATA,id)||'[]')||[]; }catch(e){}
+  (Array.isArray(rows)?rows:[]).forEach(r=>{
+    const own=rev[r.article]||r.article;
+    if(own&&!names.has(own)) names.set(own,'');
+  });
+  return [...names.entries()]
+    .map(([article,name])=>({article,name,canon:link[article]||''}))
+    .sort((a,b)=>(a.name||a.article).localeCompare(b.name||b.article,'ru'));
+}
+/** Куда можно связать: товары дашборда, кроме собственных артикулов этого же кабинета. */
+function linkTargets(id){
+  const own=new Set(shopArticles(id).map(x=>x.article));
+  return ALL_ARTICLES.filter(a=>!own.has(a)).sort((a,b)=>artName(a).localeCompare(artName(b),'ru'));
+}
+const linkNorm=s=>String(s||'').toLowerCase().replace(/[^a-zа-яё0-9]+/gi,'');
+/** Подсказка по названию из кабинета: совпало — предлагаем связать одним нажатием. */
+function linkSuggest(it,targets){
+  const n=linkNorm(it.name);
+  if(n.length<4) return '';
+  for(const a of targets){
+    const m=linkNorm(artName(a));
+    if(m.length>=4&&(m===n||m.includes(n)||n.includes(m))) return a;
+  }
+  return '';
+}
+/** Переименовать товар в сохранённых данных магазина. Связь применяется сразу, без перезагрузки файла. */
+function renameShopArticle(shopId,from,to){
+  if(!from||!to||from===to)return;
+  const re=(k,fn)=>{
+    const v=LS.getOf(k,shopId);
+    if(v==null)return;
+    try{ const out=fn(JSON.parse(v)); if(out!==undefined) LS.setOf(k,shopId,JSON.stringify(out)); }catch(e){}
+  };
+  const pair=o=>{                       // ключи вида «артикул|кластер»
+    const n={};
+    Object.entries(o||{}).forEach(([k,v])=>{ const i=k.indexOf('|'); n[(i<0?k:(k.slice(0,i)===from?to:k.slice(0,i))+'|'+k.slice(i+1))]=v; });
+    return n;
+  };
+  const arr=(a,fn)=>Array.isArray(a)?a.map(fn):undefined;
+  re(LS_RAWDATA,a=>arr(a,r=>(r&&r.article===from)?{...r,article:to}:r));
+  re(LS_ADJ,a=>arr(a,r=>(r&&r.article===from)?{...r,article:to}:r));
+  re(LS_PROFILE,pair);
+  re(LS_PREV,pair);
+  re(LS_HIDDEN_ARTICLES,a=>Array.isArray(a)?[...new Set(a.map(x=>x===from?to:x))]:undefined);
+  re(LS_LOG,a=>arr(a,e=>(e&&Array.isArray(e.changes))?{...e,changes:e.changes.map(c=>c&&c.article===from?{...c,article:to}:c)}:e));
+  re('ozon_api_cache',c=>{ if(c&&c.skus&&c.skus[from]){ c.skus[to]=c.skus[from]; delete c.skus[from]; } return c; });
+}
+/** Артикул, ставший псевдонимом, убираем из общего списка — иначе висит пустой плиткой. */
+function pruneArticle(art){
+  if(!art||isCustomArt(art))return;
+  const used=getShops().some(s=>{
+    try{ return (JSON.parse(LS.getOf(LS_RAWDATA,s.id)||'[]')||[]).some(r=>r&&r.article===art); }catch(e){ return false; }
+  });
+  if(!used) ALL_ARTICLES=ALL_ARTICLES.filter(a=>a!==art);
+}
+function linkArtAt(shopId,i,canon){
+  const it=shopArticles(shopId)[i];
+  if(it) linkArt(shopId,it.article,String(canon||''));
+}
+function linkArt(shopId,own,canon){
+  own=String(own||'').trim(); canon=String(canon||'').trim();
+  if(!own||shopId===MAIN_SHOP)return;
+  const all=getArtLinks(), m=all[shopId]||{}, was=m[own]||'';
+  if(was===canon)return;
+  // у открытого магазина остатки живут в памяти — сперва кладём их на место
+  const live=shopId===activeShopId();
+  if(live){ try{ if(rawData&&rawData.length) persistLocal(); }catch(e){} }
+  if(was) renameShopArticle(shopId,was,own);          // снимаем прежнюю связь: артикул возвращается свой
+  if(canon&&canon!==own){ m[own]=canon; renameShopArticle(shopId,own,canon); }
+  else delete m[own];
+  if(Object.keys(m).length) all[shopId]=m; else delete all[shopId];
+  saveArtLinks(all);
+  // В справочнике карточка теперь лежит под главным артикулом — но в кабинете товар
+  // по-прежнему зовётся по-своему. Запоминаем это имя: по нему строится экран связи
+  // и уходят запросы в кабинет.
+  try{
+    const v=LS.getOf('ozon_api_cache',shopId), key=(canon&&canon!==own)?canon:own;
+    if(v!=null){
+      const c=JSON.parse(v);
+      if(c&&c.skus&&c.skus[key]){ c.skus[key]={...c.skus[key],offer:own}; LS.setOf('ozon_api_cache',shopId,JSON.stringify(c)); }
+    }
+  }catch(e){}
+  if(canon&&canon!==own) pruneArticle(own); else addKnownArticles([own]);
+  refreshFocus();
+  if(live){
+    try{ const rd=LS.get(LS_RAWDATA); const a=rd?JSON.parse(rd):null; if(Array.isArray(a)) rawData=a; }catch(e){}
+    redraw();
+  }
+  renderShops();
+}
+function openShopLinks(id){ shopsLinkFor=id; renderShops(); }
+function closeShopLinks(){ shopsLinkFor=null; renderShops(); }
+function shopsLinkHtml(id){
+  const s=getShops().find(x=>x.id===id);
+  if(!s) return shopsHtml();
+  const list=shopArticles(id), targets=linkTargets(id);
+  const done=list.filter(x=>x.canon).length;
+  const rows=list.map((it,i)=>{
+    const sug=it.canon?'':linkSuggest(it,targets);
+    const opts=['<option value="">— отдельный товар —</option>']
+      .concat(targets.map(a=>`<option value="${escHtml(a)}"${it.canon===a?' selected':''}>${escHtml(artName(a))} · ${escHtml(a)}</option>`)).join('');
+    return `<div class="shop-row" style="cursor:default;align-items:flex-start">
+      <span style="flex:1 1 140px;min-width:0">
+        <b style="font-size:13px">${escHtml(it.name||it.article)}</b>
+        <span style="display:block;font-size:11px;color:var(--muted);margin-top:2px">${escHtml(it.article)}${it.canon?' → '+escHtml(artName(it.canon)):''}</span>
+      </span>
+      <span style="flex:0 1 260px;min-width:0;display:flex;flex-direction:column;gap:4px">
+        <select class="fld" style="width:100%" onchange="linkArtAt('${escHtml(id)}',${i},this.value)">${opts}</select>
+        ${sug?`<span class="shop-act" title="названия в кабинетах совпадают" onclick="linkArtAt('${escHtml(id)}',${i},'${escHtml(sug)}')">↔ похоже на «${escHtml(artName(sug))}» — связать</span>`:''}
+      </span>
+    </div>`;
+  }).join('');
+  return `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:10px">
+      <b style="font-size:13px">Товары магазина «${escHtml(s.name)}»</b>
+      <span class="shop-act" onclick="closeShopLinks()">← к магазинам</span>
+    </div>
+    <div class="hint" style="margin-bottom:10px">Один и тот же товар в двух кабинетах заведён под разными артикулами. Свяжи их — и укладки, название, тип коробки и версии возьмутся от главного товара: второй раз заводить нечего. Остатки при этом не складываются: кабинеты разные, и планируется каждый сам по себе.</div>
+    ${list.length?rows:'<div class="hint">Дашборд ещё не видел товаров этого кабинета. Загрузи его остатки или обнови справочники Ozon на вкладке «Отгрузка» — и товары появятся здесь.</div>'}
+    <div class="hint" style="margin-top:10px">${list.length?`связано ${done} из ${list.length}`:''}</div>`;
 }
 function addShop(){
   const inp=document.getElementById('shop-new-name');
@@ -4772,7 +4939,7 @@ function loadLocal(){
   let loadedAny=false;
   try{
     const rd=LS.get(LS_RAWDATA);
-    if(rd){ const arr=JSON.parse(rd); if(Array.isArray(arr)&&arr.length){ rawData=arr; loadedAny=true; } }
+    if(rd){ const arr=JSON.parse(rd); if(Array.isArray(arr)&&arr.length){ rawData=canonRows(arr); loadedAny=true; } }
     const sd=LS.get(LS_SALESDAILY);
     if(sd){ const obj=JSON.parse(sd); if(obj&&Object.keys(obj).length){ salesDaily=expandSalesDaily(obj); loadedAny=true; } }
     const pr=LS.get(LS_PERIOD);
@@ -4962,6 +5129,7 @@ async function saveToCloud(){
     const keepCloud=(mine,def,cloud)=>(cloud&&JSON.stringify(mine)===JSON.stringify(def))?cloud:mine;
     record.packRules=keepCloud(getPackRules(),DEFAULT_PACK_RULES,existing.packRules);
     record.packVariants=getVariants();   // версии товара: ZIP и прочие упаковки
+    record.artLinks=getArtLinks();       // один товар в двух кабинетах: чей артикул чему равен
     record.packLabels=getPackLabels(); record.packers=getPackers(); record.packAssign=getAssign(); record.packWho=getPackWho(); record.sheetCodes=getSheetCodes(); record.packOrder=getPackOrder(); record.packNotes=getPackNotes(); record.transportBoxes=getTboxLog(); record.transportTypes=keepCloudLater(lsGet(LS_TBOX_TYPES,null),null,existing.transportTypes); // задание упаковщику
 
     cloudSplitShop(record,existing);
@@ -5055,6 +5223,7 @@ async function loadFromCloud(){
       if(rec.packRules) LS.set(LS_PACK_RULES,JSON.stringify(rec.packRules));
       if(rec.packVariants&&typeof rec.packVariants==='object') LS.set(LS_VARIANTS,JSON.stringify(rec.packVariants));
       if(rec.packLabels) LS.set(LS_PACK_LABELS,JSON.stringify(rec.packLabels));
+      if(rec.artLinks) LS.set(LS_ART_LINK,JSON.stringify(rec.artLinks));
       if(Array.isArray(rec.packers)&&rec.packers.length) LS.set(LS_PACKERS,JSON.stringify(rec.packers));
       if(rec.packAssign) LS.set(LS_PACK_ASSIGN,JSON.stringify(rec.packAssign));
       if(typeof rec.packWho==='string') LS.set(LS_PACK_WHO,JSON.stringify(rec.packWho));
@@ -5085,7 +5254,7 @@ async function loadFromCloud(){
       // Защита по ВРЕМЕНИ: облачные поставки применяем только если облако новее локального
       // изменения. Иначе старый файл из облака (даже если в нём больше строк) откатит свежий локальный.
       if(cloudIsNewer || !rawData){
-        rawData=restoredRaw;
+        rawData=canonRows(restoredRaw);
         if(rec.period)currentPeriod=rec.period;
         populateClusterSelect(rawData);
         redraw();
@@ -6569,7 +6738,7 @@ function processRows(rows,useProfile=true){
   // Автоподхват новых артикулов: всё, что есть в файле, попадает в ALL_ARTICLES,
   // чтобы появлялось в списке галочек. Скрытые фильтруются позже, при отрисовке.
   rows.forEach(r=>{
-    const a=String(r[colArticle]||'').trim();
+    const a=artCanon(r[colArticle]);
     const c=String(r[colCluster]||'').trim();
     if(a&&c&&!ALL_ARTICLES.includes(a)) ALL_ARTICLES.push(a);
   });
@@ -6578,11 +6747,11 @@ function processRows(rows,useProfile=true){
   // Парсим реальные строки из файла (все артикулы — данные не теряем при скрытии)
   const real=rows
     .filter(r=>{
-      const a=String(r[colArticle]||'').trim();
+      const a=artCanon(r[colArticle]);
       return a&&ALL_ARTICLES.includes(a)&&String(r[colCluster]||'').trim();
     })
     .map(r=>{
-      const article=String(r[colArticle]||'').trim();
+      const article=artCanon(r[colArticle]);
       const cluster=String(r[colCluster]||'').trim();
       let sales=parseFloat(r[colSales])||0;
       const fbo=parseFloat(r[colFBO])||0;
@@ -7694,7 +7863,7 @@ function parseSalesRows(rows){
   for(let i=hi+2;i<rows.length;i++){
     const r=rows[i]; if(!r||!r.length) continue;
     const date=toDate(r[dayC]); if(!date) continue; // отсекает описания и «Итого»
-    const art=String(r[artC]==null?'':r[artC]).trim(); if(!art) continue;
+    const art=artCanon(r[artC]); if(!art) continue;
     if(prodC>=0) learnSalesName(art,r[prodC]); // новый артикул → короткое имя из названия товара
     const name=salesName(art);
     if(!acc[date])acc[date]={};
@@ -7730,9 +7899,9 @@ async function ozonLoadSales(){
     say('спрашиваю Ozon…','var(--accent)');
     let skus=getOzonCache().skus||{};
     if(!Object.keys(skus).length){          // справочник нужен, чтобы превратить sku в артикулы
-      const res=await ozonApi('/v3/product/info/list',{offer_id:ALL_ARTICLES});
+      const res=await ozonApi('/v3/product/info/list',{offer_id:ALL_ARTICLES.map(a=>artOffer(a))});
       const cache=getOzonCache(), map={};
-      (res.items||[]).forEach(it=>{ map[it.offer_id]={sku:it.sku,name:it.name,barcode:(it.barcodes||[])[0]||''}; });
+      (res.items||[]).forEach(it=>{ map[artCanon(it.offer_id)]={sku:it.sku,name:it.name,barcode:(it.barcodes||[])[0]||'',offer:it.offer_id}; });
       cache.skus=map; saveOzonCache(cache); skus=map;
     }
     const skuToArt={};
