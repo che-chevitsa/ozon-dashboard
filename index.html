@@ -320,6 +320,9 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
 .adj-form button{font-family:var(--font);font-size:12px;line-height:1.2;background:rgba(91,127,255,0.15);border:1px solid rgba(91,127,255,0.3);color:var(--accent);border-radius:7px;padding:7px 14px;cursor:pointer;white-space:nowrap;}
 .adj-form button:hover{background:rgba(91,127,255,0.25);}
 .adj-list{margin-top:10px;display:flex;flex-direction:column;gap:4px;}
+/* Коробка из другого кабинета: список отправок общий, а заявку оформлять в своём */
+.adj-shop{font-family:var(--font);font-size:10px;line-height:1.5;color:var(--accent);background:var(--bg3);
+  border:1px solid var(--border);border-radius:999px;padding:1px 7px;white-space:nowrap;}
 /* Две колонки планирования: текущая партия и следующая */
 .adj-board{display:grid;grid-template-columns:1fr 1fr;gap:14px;}
 .adj-col{min-width:0;}
@@ -347,7 +350,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
 .adj-item:hover{background:var(--bg3);border-color:var(--border);}
 .adj-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0;}
 .adj-where{color:var(--muted);}
-.adj-qty{cursor:pointer;border-bottom:1px dashed var(--border);}
+.adj-qty{cursor:pointer;border-bottom:1px dashed var(--border);white-space:nowrap;}  /* с пометкой кабинета строка плотнее — число не ломаем */
 .adj-qty:hover{border-bottom-color:var(--accent);}
 .adj-spacer{margin-left:auto;}
 .adj-item .adj-qty{color:var(--green);}
@@ -476,7 +479,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   <header>
     <h1>supply.dashboard</h1>
     <span class="tag">ozon FBO/FBS</span>
-    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.228</span>
+    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.229</span>
     <span id="shop-wrap"></span>
     <div class="header-right" id="reset-wrap" style="display:none">
       <div class="period-tabs">
@@ -670,11 +673,16 @@ function manyShops(){ return getShops().length>1; }
    локальную копию не пишем: rawData и продажи в памяти принадлежат ОТКРЫТОМУ магазину, и
    чужая запись склеилась бы из двух разных кабинетов. */
 let shopOverride=null;
+/** Почитать чужой кабинет, ничего не перерисовывая: можно звать прямо из отрисовки. */
+function inShop(id,fn){
+  if(!id||id===(shopOverride||activeShopId())) return fn();
+  const was=shopOverride;
+  shopOverride=id;
+  try{ return fn(); } finally{ shopOverride=was; }
+}
 function withShop(id,fn){
   if(!id||id===activeShopId()) return fn();
-  let r;
-  shopOverride=id;
-  try{ r=fn(); } finally{ shopOverride=null; }
+  const r=inShop(id,fn);
   // внутри fn дашборд мог перерисоваться по чужому магазину — возвращаем свой вид.
   // Браузер рисует только в конце задачи, поэтому чужой кадр на экран не попадает.
   try{ renderAdjList(); renderBoxes(); redraw(); scheduleSave(); }catch(e){}
@@ -3805,11 +3813,12 @@ function packOptionLabel(rules,key,opt){
 
 // Тестовый режим: задание строится из сгенерированных отправок (по одной на каждый вариант укладки
 // + комбинации и примеры ошибок). Реальные отправки, облако и списание коробок не затрагиваются.
-/* Задание упаковщику — одно на все кабинеты: смена в цеху одна, и упаковщику всё равно,
-   из какого магазина коробка. Каждая строка помнит свой кабинет (_shop) и свой номер в его
-   списке (_i) — по ним правка ложится туда, откуда коробка.
+/* Отправки всех кабинетов одним списком. Задание упаковщику одно на все магазины (смена в
+   цеху одна), и список отправок над ним тоже: пакуем всё разом, а отметить упакованным и
+   оформить заявку нужно в том кабинете, откуда коробка. Каждая строка помнит свой кабинет
+   (_shop) и свой номер в его списке (_i) — по ним правка ложится туда, откуда коробка.
    Товары, связанные между кабинетами, попадают в один блок: артикул у них уже общий. */
-function getPackAdjs(){
+function getAllAdjs(){
   const act=activeShopId(), out=[];
   getAdjs().forEach((a,i)=>out.push({...a,_shop:act,_i:i}));
   if(manyShops()) getShops().forEach(s=>{
@@ -3820,10 +3829,22 @@ function getPackAdjs(){
   });
   return out;
 }
-/** Строка задания по её номеру в объединённом списке. */
-function packAdjAt(i){ return getPackAdjs()[i]||null; }
+/** Строка по её номеру в объединённом списке. */
+function adjAt(i){ return getAllAdjs()[i]||null; }
 /** Выполнить правку в том кабинете, откуда коробка. */
-function packEdit(i,fn){ const r=packAdjAt(i); if(r) withShop(r._shop,()=>fn(r)); }
+function adjEdit(i,fn){ const r=adjAt(i); if(r) withShop(r._shop,()=>fn(r)); }
+/** То же для кнопок списка отправок: имя функции правки и её второй аргумент. */
+function adjAct(i,name,arg){
+  const r=adjAt(i); if(!r)return;
+  withShop(r._shop,()=>{ const f=window[name]; if(typeof f==='function') f(r._i,arg); });
+}
+/** Пометка кабинета в списке отправок — стоит только у чужих коробок. */
+function adjShopTag(a){
+  const id=a&&a._shop;
+  if(!id||!manyShops()||id===activeShopId())return '';
+  const n=escHtml(shopName(id));
+  return `<span class="adj-shop" title="коробка из кабинета «${n}» — правка и отметки уйдут туда">${n}</span>`;
+}
 
 // Собирает задание: по товару в целом, но каждую отправку (кластер) раскладываем отдельно —
 // у каждой поставки свои физические коробки.
@@ -4067,14 +4088,11 @@ function buildPackTask(){
   const byArt={};
   // idx — номера строк плана, из которых собрана ячейка: по ним превью правит и убирает коробки
   // Версия — отдельный блок задания: у ZIP своя вместимость и свой вид на картинке.
-  getPackAdjs().forEach((a,i)=>{
+  getAllAdjs().forEach((a,i)=>{
     if(a.sent===true||a.packed===true||a.later===true||adjHidden(a))return; // упакованное, отложенное и скрытое не пакуем
     const pk=packKeyOf(a);
-    const t=byArt[pk]||(byArt[pk]={key:pk,article:a.article,variant:a.variant||'',total:0,groups:{},unmatched:0,unknown:{},unknownIdx:{},loose:0,looseIdx:[],shops:{}});
+    const t=byArt[pk]||(byArt[pk]={key:pk,article:a.article,variant:a.variant||'',total:0,groups:{},unmatched:0,unknown:{},unknownIdx:{},loose:0,looseIdx:[]});
     t.total+=a.qty;
-    const sh=a._shop||activeShopId();
-    const st=t.shops[sh]||(t.shops[sh]={boxes:0,qty:0});
-    st.boxes+=1; st.qty+=a.qty;
     if(a.cluster===LEFTOVER_CLUSTER){ t.loose+=a.qty; t.looseIdx.push(i); return; }
     // Отправка фасуется, только если её количество ровно совпадает с одной строкой вместимости
     // (одна коробка). Иначе — не расфасована: «пока непонятно, в какую коробку». Удалённые коробки не используем.
@@ -4119,18 +4137,9 @@ function setPackNote(art,val){
   paintPackCanvases();
 }
 
-/* Чей это кабинет — только на экране. В картинке и тексте для упаковщика магазинов нет:
-   он пакует всё подряд, ему разница не нужна. А оператору нужна — по ней понятно, в каком
-   кабинете оформлять заявку на эти коробки. */
-function pkShopLine(it){
-  const act=activeShopId();
-  const other=Object.entries(it.shops||{}).filter(([id])=>id!==act);
-  if(!other.length) return '';
-  const mine=(it.shops||{})[act];
-  const part=([id,s])=>`${escHtml(shopName(id))} — ${s.boxes} ${pkPlural(s.boxes,'коробка','коробки','коробок')} · ${s.qty} шт`;
-  const list=(mine?[[act,mine]]:[]).concat(other).map(part).join('   ·   ');
-  return `<div class="pk-shops" title="В картинке и тексте для упаковщика этой строки нет — она только здесь, чтобы знать, в каком кабинете оформлять заявку">🏪 ${list}</div>`;
-}
+/* Магазинов в задании нет совсем: упаковщик пакует всё подряд, ему разница не нужна.
+   В каком кабинете оформлять заявку, видно в списке отправок над заданием — там у чужих
+   коробок стоит имя кабинета. */
 function packTaskText(task){
   const notes=getPackNotes();
   const d=new Date();
@@ -4405,24 +4414,24 @@ function pkBoxClick(e,cv){
 function pkBoxClose(){ pkBoxEdit=null; renderPackTask(); }
 function pkEdSave(i,btn){
   const inp=btn.closest('.pk-ed-row').querySelector('input');
-  packEdit(i,r=>setAdjQty(r._i,inp.value));
+  adjEdit(i,r=>setAdjQty(r._i,inp.value));
 }
 function pkEdKey(e,i,inp){
-  if(e.key==='Enter'){ e.preventDefault(); packEdit(i,r=>setAdjQty(r._i,inp.value)); }
+  if(e.key==='Enter'){ e.preventDefault(); adjEdit(i,r=>setAdjQty(r._i,inp.value)); }
   else if(e.key==='Escape'){ e.preventDefault(); pkBoxClose(); }
 }
 function pkEdDel(i){
-  const a=packAdjAt(i); if(!a)return;
+  const a=adjAt(i); if(!a)return;
   const where=(a.cluster===LEFTOVER_CLUSTER?'остатки':a.cluster)
     +(a._shop===activeShopId()?'':' (магазин «'+shopName(a._shop)+'»)');
   if(!confirm('Убрать коробку: '+packKeyName(packKeyOf(a))+' '+a.qty+' шт → '+where+'?\n\nУпаковка вернётся в остаток.'))return;
   pkBoxEdit=null;
-  packEdit(i,r=>removeAdjustment(r._i));   // вернёт коробочки в остаток и перерисует всё
+  adjEdit(i,r=>removeAdjustment(r._i));   // вернёт коробочки в остаток и перерисует всё
 }
 function pkBoxEditHtml(it){
   if(!pkBoxEdit||pkBoxEdit.art!==it.key)return '';
   const g=it.groupList[pkBoxEdit.gi]; if(!g)return '';
-  const adjs=getPackAdjs(), act=activeShopId();
+  const adjs=getAllAdjs(), act=activeShopId();
   const title=g.loose?'Остатки · без большой коробки'
     :g.unknown?g.qty+' шт · пока без коробки'
     :(TBOX[g.box]?TBOX[g.box].name:'коробка')+' · '+g.qty+' шт';
@@ -4866,7 +4875,6 @@ const PACK_SHEET_CSS=`<style>
 .pk-grip{margin-left:8px;color:#b8bcc8;font-size:20px;line-height:1;user-select:none}
 .pk-sec:hover .pk-grip{color:#6b6e80}
 .pk-note{display:block;width:100%;min-height:1em;word-break:break-word;white-space:pre-wrap;margin:10px 0 2px;border:0;border-left:4px solid #f2b705;border-radius:8px;background:#fff4c2;color:#2b2100;font:500 20px/1.4 "Golos Text","Segoe UI",Arial,sans-serif;padding:9px 14px;cursor:text}
-#pack-sheet .pk-shops{font:500 15px/1.35 "Golos Text","Segoe UI",Arial,sans-serif;color:#6b6e80;margin:10px 0 0;padding:6px 11px;border:1px dashed #d7dae2;border-radius:8px;background:#fafbfd}
 .pk-shop{display:inline-block;margin-left:7px;padding:1px 7px;border-radius:999px;background:var(--bg3);border:1px solid var(--border);color:var(--accent);font-size:10px;vertical-align:middle}
 .pk-note:empty{background:transparent;border-left-color:transparent;padding:4px 14px;font-size:16px}
 .pk-note:empty:hover,.pk-note:focus{background:#fff9dd;border-left-color:#f2b705}
@@ -4904,7 +4912,6 @@ function packTaskHtml(){
     const secs=task.items.map((it,n)=>`<div class="pk-sec" data-art="${escHtml(it.key)}" title="перетащи, чтобы поменять порядок">
         <div class="pk-sec-head"><span class="pk-num">${n+1}</span><span class="pk-name">${escHtml(packName(it.article))}${hasVariants(it.article)?`<span class="pk-ver${it.variant?'':' base'}">${escHtml(variantName(it.article,it.variant))}</span>`:''}</span><span class="pk-qty">${it.total} шт</span>
           <span class="pk-grip">⠿</span></div>
-        ${pkShopLine(it)}
         <div class="pk-note" contenteditable="true" spellcheck="false" data-art="${escHtml(it.key)}" oninput="pkNoteInput(this)" onblur="clearTimeout(pkNoteTimer);pkNoteSave(this)" onpaste="pkNotePaste(event)" onkeydown="pkNoteKey(event,this)">${escHtml(notes[it.key]||'')}</div>
         ${it.groupList.length?`<canvas class="pk-sec-boxes" data-art="${escHtml(it.key)}" title="нажми на коробку, чтобы поправить количество или убрать её" onclick="pkBoxClick(event,this)"></canvas>`:''}
         ${pkBoxEditHtml(it)}
@@ -5812,14 +5819,16 @@ function toggleAdjHidden(idx){
   redraw();
 }
 function setAllAdjHidden(on){
-  const adjs=getAdjs();
-  adjs.forEach(a=>{
-    if(a.sent===true||a.packed===true)return;
-    if(on) a.hidden=true; else delete a.hidden;
-  });
-  saveAdjs(adjs);
-  renderAdjList();
-  redraw();
+  getShops().forEach(s=>withShop(s.id,()=>{
+    const adjs=getAdjs();
+    adjs.forEach(a=>{
+      if(a.sent===true||a.packed===true)return;
+      if(on) a.hidden=true; else delete a.hidden;
+    });
+    saveAdjs(adjs);
+    renderAdjList();
+    redraw();
+  }));
 }
 // В какую транспортную коробку уходит эта отправка (по вместимости).
 function tboxOfAdj(a){
@@ -5895,7 +5904,7 @@ function setAdjQty(idx,qty){
   if(pkBoxEdit&&pkBoxEdit.art===packKeyOf(a)){
     const it=buildPackTask().items.find(x=>x.key===packKeyOf(a));
     const who=shopOverride||activeShopId();
-    const mi=getPackAdjs().findIndex(x=>x._shop===who&&x._i===idx);   // номер в объединённом списке
+    const mi=getAllAdjs().findIndex(x=>x._shop===who&&x._i===idx);   // номер в объединённом списке
     const gi=it?it.groupList.findIndex(g=>(g.idx||[]).includes(mi)):-1;
     pkBoxEdit=gi>=0?{art:packKeyOf(a),gi}:null;
   }
@@ -5912,7 +5921,7 @@ function editAdjQty(el,i){
   const finish=ok=>{
     if(done)return; done=true;
     const v=Math.round(Number(inp.value));
-    if(ok&&Number.isFinite(v)&&v>0&&v!==was) setAdjQty(i,v);
+    if(ok&&Number.isFinite(v)&&v>0&&v!==was) adjAct(i,'setAdjQty',v);
     else el.textContent=was+' шт';
   };
   inp.onkeydown=e=>{
@@ -5933,9 +5942,9 @@ function unconfirmAdjustment(idx){ setAdjStage(idx,'packed'); }
 function packedAdjustment(idx){ setAdjStage(idx,'packed'); }
 function unpackAdjustment(idx){ setAdjStage(idx,'plan'); }
 // Сколько уже упаковано и ждёт оформления заявки.
-function packedUnits(){
+function packedUnits(all){
   const byArticle={}; let total=0;
-  getAdjs().forEach(a=>{ if(adjStage(a)!=='packed')return; total+=a.qty; byArticle[a.article]=(byArticle[a.article]||0)+a.qty; });
+  (all?getAllAdjs():getAdjs()).forEach(a=>{ if(adjStage(a)!=='packed')return; total+=a.qty; byArticle[a.article]=(byArticle[a.article]||0)+a.qty; });
   return {total,byArticle};
 }
 
@@ -5954,13 +5963,15 @@ function adjRowsHtml(){
   // к ним привязаны заявки, грузоместа и этикетки.
   // Номер строки в хранилище запоминаем сразу: искать его потом через indexOf нельзя —
   // getAdjs() каждый раз разбирает JSON заново, объекты новые, сравнение по ссылке даёт -1.
-  const all=getAdjs().map((a,i)=>({...a,origIdx:i}));
+  // Список общий по кабинетам: origIdx — номер строки в объединённом списке, все кнопки
+  // ходят через adjAct, который кладёт правку в тот магазин, откуда коробка.
+  const all=getAllAdjs().map((a,i)=>({...a,origIdx:i}));
   const adjs=all.filter(a=>!a.arrived);
   const gone=all.filter(a=>a.arrived);
   if(!adjs.length&&!gone.length)return '';
   const rank={plan:0,later:1,packed:2,sent:3};
   const sorted=[...adjs].sort((a,b)=>rank[adjStage(a)]-rank[adjStage(b)]);
-  const del=i=>`<button class="adj-del" onclick="removeAdjustment(${i})">✕</button>`;
+  const del=i=>`<button class="adj-del" onclick="adjAct(${i},'removeAdjustment')">✕</button>`;
   // Списанные («приехало на склад») раньше исчезали совсем, и проверить их было нельзя.
   // Теперь они свёрнуты внизу, и любую можно вернуть в учёт одной кнопкой.
   const goneHtml=gone.length?`<details style="margin-top:10px">
@@ -5968,8 +5979,9 @@ function adjRowsHtml(){
     <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px">
       ${gone.slice().reverse().map(a=>`<div style="display:flex;align-items:center;gap:10px;font-family:var(--font);font-size:12px;color:var(--muted)">
         <span>${escHtml(artName(a.article))} → ${escHtml(a.cluster)} · ${a.qty} шт</span>
+        ${adjShopTag(a)}
         <span style="font-size:10px">${a.arrivedAt?ozonWhen(a.arrivedAt):''}</span>
-        <button onclick="unarriveAdjustment(${a.origIdx})" title="вернуть в учёт покрытия"
+        <button onclick="adjAct(${a.origIdx},'unarriveAdjustment')" title="вернуть в учёт покрытия"
           style="font-family:var(--font);font-size:11px;background:none;border:1px solid var(--border);color:var(--accent);border-radius:4px;padding:2px 8px;cursor:pointer">вернуть</button>
       </div>`).join('')}
     </div></details>`:'';
@@ -6000,28 +6012,28 @@ function adjRowsHtml(){
       ?`<span style="font-size:10px;font-family:var(--font);color:var(--accent);border:1px solid var(--accent);border-radius:4px;padding:1px 5px">упаковано</span>`
       :stage==='sent'?(()=>{
         // Заявку отменили в кабинете — коробки никуда не поехали и всё ещё лежат у нас.
-        const st=adjOrderState(a);
+        const st=inShop(a._shop,()=>adjOrderState(a));
         if(st==='CANCELLED'||st==='REJECTED_AT_SUPPLY_WAREHOUSE'){
           return `<span style="font-size:10px;font-family:var(--font);color:var(--amber);border:1px solid var(--amber);border-radius:4px;padding:1px 5px" title="Заявка в Ozon ${escHtml(ozonState(st))}. Коробки всё ещё у нас: верни их в «упаковано» кнопкой ↩, иначе они так и будут считаться в пути.">заявка ${escHtml(ozonState(st))}</span>`;
         }
         return `<span style="font-size:10px;font-family:var(--font);color:var(--muted)">${a.arrived?'приехало на склад':'отгружено'}</span>`;
       })():'';
     // «Кто паковал» нужен только там, где уже паковали: в плане и в следующей партии его нет.
-    const who=(stage!=='packed'&&stage!=='sent')?'':`<select title="кто паковал" onchange="setAdjPacker(${i},this.value)" style="font-family:var(--font);font-size:11px;background:var(--bg3);border:1px solid var(--border);border-radius:4px;color:${a.packedBy?'var(--text)':'var(--muted)'};padding:1px 4px;cursor:pointer">
+    const who=(stage!=='packed'&&stage!=='sent')?'':`<select title="кто паковал" onchange="adjAct(${i},'setAdjPacker',this.value)" style="font-family:var(--font);font-size:11px;background:var(--bg3);border:1px solid var(--border);border-radius:4px;color:${a.packedBy?'var(--text)':'var(--muted)'};padding:1px 4px;cursor:pointer">
         <option value="" ${!a.packedBy?'selected':''}>— кто паковал</option>
         ${getPackers().map(p=>`<option value="${escHtml(p)}" ${a.packedBy===p?'selected':''}>${escHtml(p)}</option>`).join('')}
       </select>`;
     const hid=adjHidden(a);
     const eye=stage==='plan'
-      ?`<button class="adj-del" style="color:${hid?'var(--amber)':'var(--muted)'}" title="${hid?'вернуть в расчёты':'скрыть: не учитывать нигде, как будто не планировали'}" onclick="toggleAdjHidden(${i})">${hid?'◌':'◉'}</button>`:'';
+      ?`<button class="adj-del" style="color:${hid?'var(--amber)':'var(--muted)'}" title="${hid?'вернуть в расчёты':'скрыть: не учитывать нигде, как будто не планировали'}" onclick="adjAct(${i},'toggleAdjHidden')">${hid?'◌':'◉'}</button>`:'';
     const later=stage==='later';
     const defer=(stage==='plan'||later)
-      ?`<button class="adj-del" style="color:${later?'var(--amber)':'var(--muted)'}" title="${later?'вернуть в текущую партию':'перенести в следующую партию: останется в расчёте, но не попадёт в задание упаковщику'}" onclick="toggleAdjLater(${i})">${later?'←':'→'}</button>`:'';
+      ?`<button class="adj-del" style="color:${later?'var(--amber)':'var(--muted)'}" title="${later?'вернуть в текущую партию':'перенести в следующую партию: останется в расчёте, но не попадёт в задание упаковщику'}" onclick="adjAct(${i},'toggleAdjLater')">${later?'←':'→'}</button>`:'';
     const btns=(stage==='plan'||later)
-      ?`${eye}${defer}<button class="adj-del" style="color:var(--accent)" title="упаковано и лежит на складе" onclick="packedAdjustment(${i})">📦</button>${del(i)}`
+      ?`${eye}${defer}<button class="adj-del" style="color:var(--accent)" title="упаковано и лежит на складе" onclick="adjAct(${i},'packedAdjustment')">📦</button>${del(i)}`
       :stage==='packed'
-      ?`<button class="adj-del" style="color:var(--green)" title="${a.cluster===LEFTOVER_CLUSTER?'готово: убрать с глаз, заявки по остаткам не бывает':'заявка создана, отгружено'}" onclick="confirmAdjustment(${i})">✓</button><button class="adj-del" style="color:var(--muted)" title="вернуть в план упаковки" onclick="unpackAdjustment(${i})">↩</button>${del(i)}`
-      :`<button class="adj-del" style="color:var(--muted)" title="вернуть в «упаковано»" onclick="unconfirmAdjustment(${i})">↩</button>${del(i)}`;
+      ?`<button class="adj-del" style="color:var(--green)" title="${a.cluster===LEFTOVER_CLUSTER?'готово: убрать с глаз, заявки по остаткам не бывает':'заявка создана, отгружено'}" onclick="adjAct(${i},'confirmAdjustment')">✓</button><button class="adj-del" style="color:var(--muted)" title="вернуть в план упаковки" onclick="adjAct(${i},'unpackAdjustment')">↩</button>${del(i)}`
+      :`<button class="adj-del" style="color:var(--muted)" title="вернуть в «упаковано»" onclick="adjAct(${i},'unconfirmAdjustment')">↩</button>${del(i)}`;
     // Слева — точка состояния: план серый, упаковано синее, отгружено зелёное. По ней видно
     // стадию, не читая подписей.
     const dot=stage==='plan'?'var(--muted)':stage==='later'?'var(--amber)':stage==='packed'?'var(--accent)':'var(--green)';
@@ -6029,6 +6041,7 @@ function adjRowsHtml(){
       <span class="adj-dot" style="background:${dot};${dim}"></span>
       <span style="font-weight:500;${textStyle}">${escHtml(adjLabel(a))}</span>
       <span class="adj-where" style="${textStyle}">${a.cluster}</span>
+      ${adjShopTag(a)}
       ${stage==='sent'
         ?`<span style="font-family:var(--mono);font-size:13px;${qtyStyle};${dim}">${a.qty} шт</span>`
         :`<span class="adj-qty" title="нажми, чтобы изменить число коробочек" onclick="editAdjQty(this,${i})" style="font-family:var(--mono);font-size:13px;${qtyStyle};${dim}">${a.qty} шт</span>`}
@@ -6074,7 +6087,10 @@ function unarriveAdjustment(idx){
   const inOzon=a.ozonOrderId&&((getOzonCache().orders)||[]).some(o=>String(o.id)===String(a.ozonOrderId));
   if(inOzon&&!confirm('Эта отправка оформлена заявкой '+a.ozonOrderId+', и Ozon считает её сам — в графе «в заявках на поставку».\n\nЕсли вернуть, количество посчитается дважды, пока не обновятся данные. Возвращать стоит только то, о чём Ozon не знает.\n\nВсё равно вернуть?'))return;
   delete a.arrived; delete a.arrivedAt;
-  const row=(rawData||[]).find(r=>r.article===a.article&&r.cluster===a.cluster);
+  // В памяти лежат остатки ОТКРЫТОГО кабинета — для чужой коробки берём его сохранённые.
+  let rows=rawData||[];
+  if(shopOverride){ try{ const v=JSON.parse(LS.getOf(LS_RAWDATA,shopOverride)||'[]'); rows=Array.isArray(v)?v:[]; }catch(e){ rows=[]; } }
+  const row=rows.find(r=>r.article===a.article&&r.cluster===a.cluster);
   a.baseTransit=row?row.transit+(row.requested||0):0;
   saveAdjs(adjs);
   renderAdjList();
@@ -6088,8 +6104,8 @@ function renderAdjList(){
 }
 
 // Сумма запланированных (ещё не отправленных) форм: sent !== true. Для оценки масштаба упаковки.
-function plannedUnits(){
-  const adjs=getAdjs();
+function plannedUnits(all){
+  const adjs=all?getAllAdjs():getAdjs();
   const byArticle={};
   let total=0;
   adjs.forEach(a=>{
@@ -7195,12 +7211,12 @@ function render(data){
   const adjRows=adjRowsHtml();
   let adjLogHtml=null;
   if(adjRows){
-    const pl=plannedUnits();
+    const pl=plannedUnits(true);          // счётчики стоят над общим списком — считаем все кабинеты
     const breakdown=Object.entries(pl.byArticle).map(([art,q])=>`${NAMES[art]||art}: ${q}`).join(' · ');
-    const pk=packedUnits();
+    const pk=packedUnits(true);
     const counter=`${pl.total>0?`<span style="font-family:var(--font);font-size:12px;color:var(--green);font-weight:500;text-transform:none;letter-spacing:0">${pl.total} шт к упаковке</span>${breakdown?`<span style="font-size:11px;color:var(--muted);text-transform:none;letter-spacing:0;margin-left:8px">${breakdown}</span>`:''}`:''}${pk.total>0?`<span style="font-family:var(--font);font-size:12px;color:var(--accent);font-weight:500;text-transform:none;letter-spacing:0;margin-left:12px">${pk.total} шт упаковано, ждёт заявки</span>`:''}`;
     // Скрытие нужно, когда планы уже набросаны, но смотреть хочется на «чистую» картину.
-    const plans=getAdjs().filter(a=>a.sent!==true&&a.packed!==true);
+    const plans=getAllAdjs().filter(a=>a.sent!==true&&a.packed!==true);
     const hiddenCount=plans.filter(adjHidden).length;
     const lnk='font-family:var(--font);font-size:11px;color:var(--accent);cursor:pointer;text-transform:none;letter-spacing:0';
     const next=planToNext();
@@ -7836,7 +7852,8 @@ function applyView(){
 // Короткая сводка под вкладками: сколько упаковать, сколько готово, сколько заявок в работе.
 // Счётчики живут прямо в названиях вкладок — отдельная строка не нужна.
 function renderDashStatus(){
-  const pl=plannedUnits(), pk=packedUnits();
+  // Упаковка общая на все кабинеты, отгрузка — по открытому: заявки оформляются в своём.
+  const pl=plannedUnits(true), pk=packedUnits();
   const active=((getOzonCache().orders)||[]).filter(o=>['DATA_FILLING','READY_TO_SUPPLY'].includes(String(o.state||'').replace(/^ORDER_STATE_/,''))).length;
   const put=(id,label,count,color)=>{
     const b=document.getElementById(id);
