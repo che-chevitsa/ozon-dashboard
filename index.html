@@ -443,6 +443,32 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   .acc-cell.green{background:rgba(61,204,122,0.12);color:var(--green);}
   .acc-cell.none{color:var(--muted);font-size:10px;cursor:default;}
 }
+/* Фишка магазина в шапке. Появляется только когда кабинетов больше одного: пока магазин
+   один, называть его незачем. Видна всегда и выделена цветом — по ней сверяются перед
+   тем, как оформить заявку, чтобы коробки не уехали в чужой кабинет. */
+.shop-chip{font-family:var(--font);font-size:11px;color:var(--accent);background:var(--bg3);
+  border:1px solid var(--border);border-radius:999px;padding:3px 10px;cursor:pointer;white-space:nowrap;}
+.shop-chip:hover{border-color:var(--accent);}
+.shop-row{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;
+  border:1px solid transparent;cursor:pointer;}
+.shop-row:hover{background:var(--bg3);border-color:var(--border);}
+.shop-row.on{background:var(--bg3);border-color:var(--accent);cursor:default;}
+.shop-act{font-family:var(--font);font-size:11px;color:var(--muted);cursor:pointer;}
+.shop-act:hover{color:var(--accent);}
+/* Сводка по магазинам на главной. Переключатель показывает один кабинет, но смена в цеху
+   одна: паковать приходится на оба магазина сразу. Одна строка с общей потребностью и
+   долей каждого магазина — чтобы не приходилось переключаться только ради цифры. */
+.shop-sum-box{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;padding:0.7rem 1.25rem;}
+.shop-sum-cap{font-family:var(--font);font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:0.06em;white-space:nowrap;}
+.shop-sum-tot{font-size:13px;color:var(--text);}
+.shop-sum-list{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto;}
+.shop-sum{font-family:var(--font);font-size:11px;color:var(--muted);background:var(--bg3);
+  border:1px solid transparent;border-radius:999px;padding:3px 10px;white-space:nowrap;}
+.shop-sum.on{color:var(--accent);border-color:var(--accent);}
+.shop-sum:not(.on){cursor:pointer;}
+.shop-sum:not(.on):hover{border-color:var(--border);color:var(--text);}
+.shop-sum-warn{font-family:var(--font);font-size:11px;color:var(--amber);}
+@media(max-width:760px){.shop-sum-list{margin-left:0;}}
 </style>
 </head>
 <body>
@@ -450,7 +476,8 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   <header>
     <h1>supply.dashboard</h1>
     <span class="tag">ozon FBO/FBS</span>
-    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.224</span>
+    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.225</span>
+    <span id="shop-wrap"></span>
     <div class="header-right" id="reset-wrap" style="display:none">
       <div class="period-tabs">
         <button class="period-tab" onclick="setPeriod(7)">7 дн</button>
@@ -466,6 +493,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
       <button class="theme-btn hmenu-btn" onclick="toggleHeaderMenu(event)" title="ещё">⋯</button>
       <div class="hmenu-pop" id="hmenu-pop">
         <button onclick="togglePackRules();closeHeaderMenu()">⚙ Коробки и укладки</button>
+        <button onclick="openShops();closeHeaderMenu()" title="Второй кабинет Ozon: свои остатки, продажи и заявки при общем складе">🏪 Магазины<span id="shops-note" style="display:block;font-size:11px;color:var(--muted);margin-top:2px"></span></button>
         <button onclick="cloudStatusClick()" title="Проверить, что состояние сохраняется на Google Диск">☁ Синхронизация<span id="cloud-status" style="display:block;font-size:11px;color:var(--muted);margin-top:2px"></span></button>
         <div class="hmenu-foot"><span id="file-date"></span></div>
       </div>
@@ -479,6 +507,14 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
       <button onclick="closeAutoPlan()" style="margin-left:auto;background:none;border:none;color:var(--muted);font-size:20px;cursor:pointer;line-height:1">✕</button>
     </div>
     <div id="autoplan-body" style="padding:14px 18px 18px;overflow:auto;max-height:calc(90vh - 56px)"></div>
+  </dialog>
+  <dialog id="shops-dlg" style="width:min(560px,94vw);max-height:90vh;margin:auto;border:1px solid var(--border);border-radius:14px;padding:0;background:var(--bg2);color:var(--text);overflow:hidden">
+    <div style="display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--border)">
+      <b style="font-size:15px">Магазины</b>
+      <span class="ny-cap">у каждого свои остатки, продажи и заявки</span>
+      <button onclick="closeShops()" style="margin-left:auto;background:none;border:none;color:var(--muted);font-size:20px;cursor:pointer;line-height:1">✕</button>
+    </div>
+    <div id="shops-body" style="padding:14px 18px 18px;overflow:auto;max-height:calc(90vh - 56px)"></div>
   </dialog>
   <dialog id="pack-ctor-dlg" style="width:min(900px,94vw);max-height:90vh;margin:auto;border:1px solid var(--border);border-radius:14px;padding:0;background:var(--bg2);color:var(--text);overflow:hidden">
     <div style="display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--border)">
@@ -597,6 +633,50 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
 </div>
 
 <script>
+/* ===== МАГАЗИНЫ (кабинеты Ozon) =====
+   Второй магазин — это другие ключи, другие остатки, другие продажи и свои заявки, но тот же
+   склад, те же укладки, те же коробки и те же люди. Поэтому разделяем ровно то, что
+   принадлежит кабинету, а общее так и остаётся общим — иначе пришлось бы вести две копии
+   правил упаковки и дважды считать один и тот же запас коробок.
+
+   Данные магазина лежат под тем же именем ключа с суффиксом «::id». У первого магазина
+   суффикса нет: всё, что уже накоплено, остаётся на своих местах, ничего не переносится и
+   не может потеряться при переезде. Поэтому же весь доступ к хранилищу идёт через LS —
+   он один знает, какому магазину принадлежит ключ. */
+const LS_SHOPS='ozon_shops', LS_SHOP_ACTIVE='ozon_shop_active', MAIN_SHOP='main';
+// Что принадлежит кабинету. Всё остальное (товары, укладки, коробки, упаковщики,
+// новогодние даты, настройки вида) — общее на оба магазина.
+const SHOP_KEYS=new Set(['ozon_api_keys','ozon_api_cache','ozon_rawdata','ozon_salesdaily',
+  'ozon_adjustments','ozon_prev_transit','ozon_load_log','ozon_lead_times','ozon_lead_scan_at',
+  'ozon_stocks_at','ozon_demand_profile','ozon_hidden_articles','ozon_hidden_groups',
+  'ozon_hidden_clusters','ozon_local_saved_at','ozon_dropoff','ozon_supply_type']);
+function getShops(){
+  let v=null; try{ v=JSON.parse(localStorage.getItem(LS_SHOPS)||'null'); }catch(e){}
+  if(!Array.isArray(v)||!v.length) return [{id:MAIN_SHOP,name:'Основной'}];
+  return v.filter(s=>s&&s.id);
+}
+function saveShops(list){ try{ localStorage.setItem(LS_SHOPS,JSON.stringify(list)); }catch(e){} }
+function activeShopId(){
+  const id=localStorage.getItem(LS_SHOP_ACTIVE)||MAIN_SHOP;
+  return getShops().some(s=>s.id===id)?id:MAIN_SHOP;      // магазин удалили — возвращаемся к первому
+}
+function activeShop(){ const id=activeShopId(); return getShops().find(s=>s.id===id)||{id:MAIN_SHOP,name:'Основной'}; }
+function shopName(id){ const s=getShops().find(x=>x.id===id); return s?s.name:id; }
+function manyShops(){ return getShops().length>1; }
+/** Имя ключа для магазина. Для первого — как было, для остальных — с суффиксом. */
+function shopKeyFor(k,id){ return (!id||id===MAIN_SHOP||!SHOP_KEYS.has(k))?k:k+'::'+id; }
+function shopKey(k){ return shopKeyFor(k,activeShopId()); }
+/* Единственная дверь в хранилище. Прямой localStorage остаётся только там, где нужен весь
+   список ключей целиком: резервная копия и восстановление из неё — там имена уже полные. */
+const LS={
+  get:k=>localStorage.getItem(shopKey(k)),
+  set:(k,v)=>localStorage.setItem(shopKey(k),v),
+  del:k=>localStorage.removeItem(shopKey(k)),
+  // Доступ к чужому магазину — только для сводки и синхронизации, по явному id.
+  getOf:(k,id)=>localStorage.getItem(shopKeyFor(k,id)),
+  setOf:(k,id,v)=>localStorage.setItem(shopKeyFor(k,id),v),
+};
+
 // ALL_ARTICLES — все артикулы, найденные в файле доступности (пополняется автоматически при загрузке).
 // FOCUS — те из них, что сейчас показываются (галочки). Всё отображение завязано на FOCUS.
 let ALL_ARTICLES=['PF-СК-D55-WH-PG','PF-OV-100x60-WH-PG','PF-СК-D70-WH-PG','NZ-HR-3-WH-PG','PF-СК-D60-WH-PG','PF-СК-D55-WH-PGM','PF-SQ-D55-WH-PG','PF-ONI-STD-WH-PL','NZ-HR-AZ-3-WH-PG','NZ-LILY-3-WH-PG','PET-SV14-WH-PG'];
@@ -608,12 +688,12 @@ const LS_HIDDEN_ARTICLES='ozon_hidden_articles';
 const DEFAULT_VISIBLE=['PF-СК-D55-WH-PG','PF-OV-100x60-WH-PG','PF-СК-D70-WH-PG','NZ-HR-3-WH-PG'];
 function getHiddenArticles(){
   try{
-    const raw=localStorage.getItem(LS_HIDDEN_ARTICLES);
+    const raw=LS.get(LS_HIDDEN_ARTICLES);
     if(raw===null) return new Set(ALL_ARTICLES.filter(a=>!DEFAULT_VISIBLE.includes(a)));
     return new Set(JSON.parse(raw));
   }catch{ return new Set(); }
 }
-function saveHiddenArticles(set){ localStorage.setItem(LS_HIDDEN_ARTICLES,JSON.stringify([...set])); refreshFocus(); scheduleSave(); }
+function saveHiddenArticles(set){ LS.set(LS_HIDDEN_ARTICLES,JSON.stringify([...set])); refreshFocus(); scheduleSave(); }
 function toggleHiddenArticle(art){ // держим фильтр приоритетов в согласии с галочками
   const s=getHiddenArticles();
   if(s.has(art)) s.delete(art); else s.add(art);
@@ -630,7 +710,7 @@ const LS_CUSTOM_ARTS='ozon_custom_articles';
 let CUSTOM_ARTS={};
 function loadCustomArts(){
   let raw=null;
-  try{ raw=JSON.parse(localStorage.getItem(LS_CUSTOM_ARTS)||'null'); }catch{}
+  try{ raw=JSON.parse(LS.get(LS_CUSTOM_ARTS)||'null'); }catch{}
   CUSTOM_ARTS=(raw&&typeof raw==='object'&&!Array.isArray(raw))?raw:{};
   Object.keys(CUSTOM_ARTS).forEach(art=>{
     const rec=CUSTOM_ARTS[art];
@@ -640,7 +720,7 @@ function loadCustomArts(){
 function saveCustomArts(map){
   const was=CUSTOM_ARTS;
   CUSTOM_ARTS=map;
-  localStorage.setItem(LS_CUSTOM_ARTS,JSON.stringify(map));
+  LS.set(LS_CUSTOM_ARTS,JSON.stringify(map));
   // удалённый товар убираем из списка сразу, иначе он остался бы плиткой без названия
   ALL_ARTICLES=ALL_ARTICLES.filter(a=>!(was[a]||CUSTOM_ARTS[a])||isCustomArt(a));
   loadCustomArts(); refreshFocus(); scheduleSave();
@@ -658,7 +738,7 @@ function artName(art){ return NAMES[art]||(CUSTOM_ARTS[art]||{}).name||art; }
 // Имена в остальном дашборде и ключи истории продаж не трогаем.
 const LS_PACK_LABELS='ozon_pack_labels';
 const PACK_NAMES={'PF-СК-D55-WH-PG':'Круглая 5.5 см','PF-СК-D60-WH-PG':'Круглая 6 см','PF-СК-D55-WH-PGM':'Форма 5.5 (Дубль PGM)'};
-function getPackLabels(){ try{ const v=JSON.parse(localStorage.getItem(LS_PACK_LABELS)||'null'); return v&&typeof v==='object'?v:{}; }catch{ return {}; } }
+function getPackLabels(){ try{ const v=JSON.parse(LS.get(LS_PACK_LABELS)||'null'); return v&&typeof v==='object'?v:{}; }catch{ return {}; } }
 function packName(art){ return getPackLabels()[art]||PACK_NAMES[art]||artName(art); }
 function refreshFocus(){
   // Снять можно все галочки: списки просто окажутся пустыми, дашборд сам ничего не включает.
@@ -681,7 +761,7 @@ const DEFAULT_BOX_TYPES=[
 let BOX_TYPES=[], BOX_TYPE={}, BOX_META={};
 function loadBoxTypes(){
   try{
-    const raw=localStorage.getItem(LS_BOX_TYPES);
+    const raw=LS.get(LS_BOX_TYPES);
     BOX_TYPES = raw ? JSON.parse(raw) : JSON.parse(JSON.stringify(DEFAULT_BOX_TYPES));
   }catch{ BOX_TYPES=JSON.parse(JSON.stringify(DEFAULT_BOX_TYPES)); }
   rebuildBoxDerived();
@@ -694,7 +774,7 @@ function rebuildBoxDerived(){
   });
 }
 function saveBoxTypes(){
-  localStorage.setItem(LS_BOX_TYPES,JSON.stringify(BOX_TYPES));
+  LS.set(LS_BOX_TYPES,JSON.stringify(BOX_TYPES));
   rebuildBoxDerived();
   scheduleSave();
 }
@@ -761,7 +841,7 @@ const OZON_API='https://api-seller.ozon.ru';
 const LS_OZON_KEYS='ozon_api_keys', LS_OZON_CACHE='ozon_api_cache', LS_OZON_OPEN='ozon_api_open';
 function getOzonKeys(){ const k=lsGet(LS_OZON_KEYS,null); return k&&k.clientId&&k.apiKey?k:null; }
 function getOzonCache(){ return lsGet(LS_OZON_CACHE,{}); }
-function saveOzonCache(c){ try{ localStorage.setItem(LS_OZON_CACHE,JSON.stringify(c)); }catch{} }
+function saveOzonCache(c){ try{ LS.set(LS_OZON_CACHE,JSON.stringify(c)); }catch{} }
 let ozonBusy=false;
 
 function ozonSetStatus(msg,color){
@@ -784,8 +864,8 @@ const LEAD_KEEP=12;                     // сколько последних п�
 // никаких таблиц «по зонам»: пока нет своих поставок в кластер, берём медиану своих же
 // измеренных кластеров, а если мерить ещё нечего — одно нейтральное число, честно помеченное.
 const LEAD_DEFAULT=14;
-function getLeadData(){ try{ const v=JSON.parse(localStorage.getItem(LS_LEAD)||'{}'); return v&&typeof v==='object'?v:{}; }catch{ return {}; } }
-function saveLeadData(d){ try{ localStorage.setItem(LS_LEAD,JSON.stringify(d)); }catch(e){} scheduleSave&&scheduleSave(); }
+function getLeadData(){ try{ const v=JSON.parse(LS.get(LS_LEAD)||'{}'); return v&&typeof v==='object'?v:{}; }catch{ return {}; } }
+function saveLeadData(d){ try{ LS.set(LS_LEAD,JSON.stringify(d)); }catch(e){} scheduleSave&&scheduleSave(); }
 const leadKey=c=>ozonNorm(String(c||''));
 function median(list){
   const a=[...list].sort((x,y)=>x-y);
@@ -1022,7 +1102,7 @@ async function leadScanHistory(months,quiet){
       +(acts?' · уточнено по актам приёмки: '+acts:'')
       +(actFail?' · акты недоступны ('+actFail+' отказа)':'')
       +(why.length?' · '+why.join(', '):'')};
-    try{ localStorage.setItem(LS_LEAD_SCAN,String(Date.now())); }catch(e){}
+    try{ LS.set(LS_LEAD_SCAN,String(Date.now())); }catch(e){}
   }catch(e){
     leadScanState={busy:false,msg:'',error:e.message};
   }
@@ -1075,7 +1155,7 @@ async function leadDiagRun(){
 async function leadAutoCollect(){
   if(!getOzonKeys())return;
   leadDropLocal();
-  const last=Number(localStorage.getItem(LS_LEAD_SCAN)||0);
+  const last=Number(LS.get(LS_LEAD_SCAN)||0);
   if(Date.now()-last < 7*86400000) return;
   await leadScanHistory(12,true);
 }
@@ -1169,12 +1249,12 @@ function saveOzonKeys(){
   const key=(document.getElementById('ozon-api-key').value||'').trim();
   if(!/^\d+$/.test(id)){ ozonSetStatus('Client-Id — это число из личного кабинета','var(--red)'); return; }
   if(key.length<10){ ozonSetStatus('Api-Key выглядит слишком коротким','var(--red)'); return; }
-  localStorage.setItem(LS_OZON_KEYS,JSON.stringify({clientId:id,apiKey:key}));
+  LS.set(LS_OZON_KEYS,JSON.stringify({clientId:id,apiKey:key}));
   ozonRefresh();
 }
 function forgetOzonKeys(){
   if(!confirm('Убрать ключи Ozon из этого браузера? Загруженные данные тоже удалятся.'))return;
-  localStorage.removeItem(LS_OZON_KEYS); localStorage.removeItem(LS_OZON_CACHE);
+  LS.del(LS_OZON_KEYS); LS.del(LS_OZON_CACHE);
   redraw();
 }
 let ordersAllOnce=false; // живёт до перезагрузки: остальные заявки нужны редко
@@ -1184,7 +1264,7 @@ function toggleAllOrders(){
 }
 function toggleOzonPanel(){
   const open=lsGet(LS_OZON_OPEN,false)!==true;
-  localStorage.setItem(LS_OZON_OPEN,JSON.stringify(open));
+  LS.set(LS_OZON_OPEN,JSON.stringify(open));
   redraw();
 }
 
@@ -1334,7 +1414,7 @@ async function ozonLoadStocks(){
     // потом пишем лог (он сравнивает с прошлым снимком) и сохраняем новый снимок «в пути».
     autoCleanAdjs(data);
     rawData=data;
-    localStorage.setItem('ozon_stocks_at',JSON.stringify(new Date().toISOString()));
+    LS.set('ozon_stocks_at',JSON.stringify(new Date().toISOString()));
     addLogEntry&&addLogEntry(data);
     savePrevTransit(data);
     persistLocal();
@@ -1386,7 +1466,7 @@ const ozonNorm=s=>String(s||'').toLowerCase().replace(/ё/g,'е').replace(/[^a-z
 const LS_PACKERS='ozon_packers', LS_PACK_ASSIGN='ozon_pack_assign', LS_PACK_WHO='ozon_pack_who', LS_SHEET_CODES='ozon_sheet_codes';
 const DEFAULT_SHEET_CODES={'PF-OV-100x60-WH-PG':'Овал','PF-СК-D55-WH-PG':'5','PF-СК-D60-WH-PG':'6','PF-СК-D70-WH-PG':'7'};
 function getPackers(){ const v=lsGet(LS_PACKERS,null); return Array.isArray(v)&&v.length?v:['Аня','Даша']; }
-function savePackers(list){ localStorage.setItem(LS_PACKERS,JSON.stringify(list)); scheduleSave(); }
+function savePackers(list){ LS.set(LS_PACKERS,JSON.stringify(list)); scheduleSave(); }
 function getAssign(){ return lsGet(LS_PACK_ASSIGN,{})||{}; }
 // Упаковщик один на всё задание: смену обычно пакует один человек, и выбирать имя
 // заново у каждого товара было лишней работой.
@@ -1400,7 +1480,7 @@ function getPackWho(){
   return top?top[0]:'';
 }
 function setPackWho(name){
-  localStorage.setItem(LS_PACK_WHO,JSON.stringify(name||''));
+  LS.set(LS_PACK_WHO,JSON.stringify(name||''));
   scheduleSave();
   redraw();
 }
@@ -1429,7 +1509,7 @@ function saveSheetCfg(){
   if(!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)){ alert('Нужна ссылка вида https://script.google.com/macros/s/.../exec'); return; }
   if(/\/dev\s*$/.test(url)){ alert('Это ссылка /dev — она требует входа в Google и из браузера не работает. Возьми ссылку, которая заканчивается на /exec: Развернуть → Управление развёртываниями → Веб-приложение → URL.'); return; }
   if(!/\/exec\s*$/.test(url)&&!confirm('Ссылка обычно заканчивается на /exec. Всё равно сохранить?'))return;
-  localStorage.setItem(LS_SHEET,JSON.stringify({url,secret,link}));
+  LS.set(LS_SHEET,JSON.stringify({url,secret,link}));
   redraw();
 }
 /** Спрашиваем у скрипта таблицы, какая у него версия и куда он кладёт каждое поле.
@@ -1457,7 +1537,7 @@ async function sheetCheckMap(){
       +(missing.length?'<br><span style="color:var(--amber)">нет столбца для: '+escHtml(missing.join(', '))+' — эти поля не пишутся</span>':''));
   }catch(e){ say('не дозвонился до скрипта: '+escHtml(e.message),'var(--red)'); }
 }
-function forgetSheetCfg(){ if(confirm('Убрать настройки таблицы из этого браузера?')){ localStorage.removeItem(LS_SHEET); redraw(); } }
+function forgetSheetCfg(){ if(confirm('Убрать настройки таблицы из этого браузера?')){ LS.del(LS_SHEET); redraw(); } }
 
 // Что внутри заявки: только по своим отправкам — за составом чужих заявок в Ozon не ходим.
 // В какие кластеры едет заявка — по нашим отправкам.
@@ -2385,11 +2465,11 @@ function toggleClusterOpen(cluster){
 // Тип поставки и пункт отгрузки запоминаются: обычно они одни и те же от поставки к поставке.
 const LS_OZON_SUPPLY_TYPE='ozon_supply_type', LS_OZON_DROPOFF='ozon_dropoff';
 function ozonSupplyType(){ return lsGet(LS_OZON_SUPPLY_TYPE,'CROSSDOCK')==='DIRECT'?'DIRECT':'CROSSDOCK'; }
-function setOzonSupplyType(t){ localStorage.setItem(LS_OZON_SUPPLY_TYPE,JSON.stringify(t)); redraw(); }
+function setOzonSupplyType(t){ LS.set(LS_OZON_SUPPLY_TYPE,JSON.stringify(t)); redraw(); }
 function getOzonDropoff(){ return lsGet(LS_OZON_DROPOFF,null); }
 function setOzonDropoff(id){
   const p=(getOzonCache().dropoffs||[]).find(x=>String(x.id)===String(id));
-  if(p){ localStorage.setItem(LS_OZON_DROPOFF,JSON.stringify(p)); ozonDropoffEdit=false; }
+  if(p){ LS.set(LS_OZON_DROPOFF,JSON.stringify(p)); ozonDropoffEdit=false; }
   redraw();
 }
 let ozonDropoffQuery='', ozonDropoffEdit=false;
@@ -2406,7 +2486,7 @@ async function ozonSearchDropoffs(){
       type:String(w.warehouse_type||'').replace(/^WAREHOUSE_TYPE_/,'')}));
     saveOzonCache(cache);
     if(!cache.dropoffs.length) alert('По запросу «'+q+'» пунктов не нашлось. Для ПВЗ нужно полное название, например ТАГАНРОГ_213.');
-    else if(cache.dropoffs.length===1){ localStorage.setItem(LS_OZON_DROPOFF,JSON.stringify(cache.dropoffs[0])); ozonDropoffEdit=false; }
+    else if(cache.dropoffs.length===1){ LS.set(LS_OZON_DROPOFF,JSON.stringify(cache.dropoffs[0])); ozonDropoffEdit=false; }
   }catch(e){ alert('Поиск пунктов не удался: '+e.message); }
   redraw();
 }
@@ -2433,8 +2513,8 @@ function packedByCluster(){
    одной заявки нужно пикать подряд, и если вторую не нашли — встаёт весь процесс. Поэтому
    можно отгружать каждую коробку своей заявкой: они независимы. */
 const LS_ONE_PER_BOX='ozon_one_order_per_box';
-function onePerBox(){ return localStorage.getItem(LS_ONE_PER_BOX)!=='0'; }
-function setOnePerBox(on){ try{ localStorage.setItem(LS_ONE_PER_BOX,on?'1':'0'); }catch(e){} redraw(); }
+function onePerBox(){ return LS.get(LS_ONE_PER_BOX)!=='0'; }
+function setOnePerBox(on){ try{ LS.set(LS_ONE_PER_BOX,on?'1':'0'); }catch(e){} redraw(); }
 function ozonUnits(clusters){
   const out=[], adjs=getAdjs();
   packedByCluster().filter(g=>clusters.includes(g.cluster)).forEach(g=>{
@@ -2810,7 +2890,7 @@ function downloadBackup(){
   const d=new Date(), p=n=>String(n).padStart(2,'0');
   downloadBlob(new Blob([backupText()],{type:'application/json'}),
     'дашборд-копия_'+p(d.getDate())+'-'+p(d.getMonth()+1)+'.json');
-  try{ localStorage.setItem(LS_BACKUP_AT,new Date().toISOString()); }catch(e){}
+  try{ LS.set(LS_BACKUP_AT,new Date().toISOString()); }catch(e){}
   redraw();
 }
 /* Хранилище сайта браузер чистит без спроса — дашборд уже дважды обнулялся. Пока нет ни
@@ -2824,9 +2904,9 @@ const LS_STALE_MUTE='ozon_stale_mute', LS_SYNC_NOTE='ozon_sync_note';
 /* Что сделала сверка — человек должен видеть: она меняет стадии коробок сама.
    Записка живёт до закрытия крестиком. */
 function syncNote(text){
-  localStorage.setItem(LS_SYNC_NOTE,JSON.stringify({text,at:new Date().toISOString()}));
+  LS.set(LS_SYNC_NOTE,JSON.stringify({text,at:new Date().toISOString()}));
 }
-function dismissSyncNote(){ localStorage.removeItem(LS_SYNC_NOTE); redraw(); }
+function dismissSyncNote(){ LS.del(LS_SYNC_NOTE); redraw(); }
 function syncNoteHtml(){
   const n=lsGet(LS_SYNC_NOTE,null);
   if(!n||!n.text)return '';
@@ -2945,12 +3025,12 @@ function dropStaleAdjs(){
   renderAdjList(); redraw();
 }
 function staleMute(){
-  localStorage.setItem(LS_STALE_MUTE,JSON.stringify(Date.now()+7*86400000));
+  LS.set(LS_STALE_MUTE,JSON.stringify(Date.now()+7*86400000));
   redraw();
 }
 function backupWarnHtml(){
   if(getSheetCfg()) return '';                       // облако настроено — копия не единственная
-  const at=localStorage.getItem(LS_BACKUP_AT)||'';
+  const at=LS.get(LS_BACKUP_AT)||'';
   const days=at?Math.floor((Date.now()-Date.parse(at))/86400000):null;
   if(days!==null&&days<7) return '';
   const when=days===null?'копии ещё не было':'последняя копия '+days+' '+pkPlural(days,'день','дня','дней')+' назад';
@@ -2995,7 +3075,7 @@ function unwrapState(obj,depth){
 /** Разложить файл состояния по местам. В отличие от синхронизации — без проверки свежести:
  *  файл выбрал человек, значит он и главнее. */
 function applyStateFile(rec){
-  const put=(k,v)=>{ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} };
+  const put=(k,v)=>{ try{ LS.set(k,JSON.stringify(v)); }catch(e){} };
   if(Array.isArray(rec.adjustments)) put(LS_ADJ,rec.adjustments);
   if(Array.isArray(rec.boxes)) put(LS_BOXES,rec.boxes);
   if(Array.isArray(rec.log)) put(LS_LOG,rec.log);
@@ -3098,6 +3178,97 @@ async function restoreBackup(input){
   alert('Восстановлено: '+(got.join(', ')||'данные')+'. Сейчас перезагружу страницу.');
   location.reload();
 }
+/* ===== ОКНО МАГАЗИНОВ =====
+   Переключение перезагружает страницу. Это намеренно: остатки, продажи, список товаров и
+   галочки живут в глобальных переменных, которые собираются при запуске. Перерисовкой их
+   пришлось бы пересобирать по одной и однажды забыть — а перезагрузка начинает с чистого
+   листа и показывает ровно тот магазин, который выбран. */
+function openShops(){ renderShops(); const d=document.getElementById('shops-dlg'); if(d&&!d.open) d.showModal(); }
+function closeShops(){ const d=document.getElementById('shops-dlg'); if(d&&d.open) d.close(); }
+function renderShops(){ const el=document.getElementById('shops-body'); if(el) el.innerHTML=shopsHtml(); }
+function shopsHtml(){
+  const act=activeShopId();
+  const rows=getShops().map(s=>{
+    const on=s.id===act;
+    const keys=LS.getOf('ozon_api_keys',s.id)?'ключ Ozon подключён':'<span style="color:var(--amber)">ключ Ozon не введён</span>';
+    let rows2=0; try{ rows2=(JSON.parse(LS.getOf('ozon_rawdata',s.id)||'[]')||[]).length; }catch(e){}
+    let adj=0; try{ adj=(JSON.parse(LS.getOf('ozon_adjustments',s.id)||'[]')||[]).length; }catch(e){}
+    return `<div class="shop-row${on?' on':''}" ${on?'':`onclick="switchShop('${escHtml(s.id)}')"`}>
+      <span style="font-size:14px">🏪</span>
+      <span style="flex:1 1 auto;min-width:0">
+        <b style="font-size:13px">${escHtml(s.name)}</b>${on?' <span class="ny-cap">· сейчас открыт</span>':''}
+        <span style="display:block;font-size:11px;color:var(--muted);margin-top:2px">${keys} · строк остатков ${rows2} · отправок ${adj}</span>
+      </span>
+      <span class="shop-act" onclick="event.stopPropagation();renameShop('${escHtml(s.id)}')">переименовать</span>
+      ${s.id===MAIN_SHOP?'':`<span class="shop-act" onclick="event.stopPropagation();removeShop('${escHtml(s.id)}')" title="Удалить магазин вместе с его остатками, продажами и отправками">отключить</span>`}
+    </div>`;
+  }).join('');
+  return `<div class="hint" style="margin-bottom:10px">Общее у магазинов: товары, укладки, транспортные коробки, упаковщики и заметки — склад и люди одни. Своё у каждого: ключ Ozon, остатки, продажи, отправки, заявки и сроки доставки.</div>
+    ${rows}
+    <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
+      <div class="ny-cap" style="margin-bottom:6px">Подключить ещё магазин</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <input class="fld" id="shop-new-name" placeholder="название, например «Второй»" style="flex:1 1 220px;min-width:0">
+        <button class="btn accent" onclick="addShop()">добавить</button>
+      </div>
+      <div class="hint" style="margin-top:8px">Дашборд переключится на новый магазин и попросит ключ Ozon от его кабинета — как при первом запуске. Измеренные сроки доставки перенесутся как отправная точка: склад тот же, дорога та же.</div>
+    </div>`;
+}
+function addShop(){
+  const inp=document.getElementById('shop-new-name');
+  const name=((inp&&inp.value)||'').trim();
+  if(!name){ alert('Напиши, как называть магазин — иначе в переключателе их не различить.'); return; }
+  const list=getShops();
+  if(list.some(s=>s.name.toLowerCase()===name.toLowerCase())){ alert('Магазин с таким названием уже есть.'); return; }
+  const id='s'+Date.now().toString(36);
+  list.push({id,name});
+  saveShops(list);
+  // Сроки доставки переносим: кластеры и дорога от нашего склада те же, а у нового
+  // кабинета своей истории поставок ещё нет — иначе он месяц считал бы по умолчанию.
+  const lead=LS.getOf('ozon_lead_times',activeShopId());
+  if(lead) LS.setOf('ozon_lead_times',id,lead);
+  switchShop(id);
+}
+function switchShop(id){
+  if(id===activeShopId()){ closeShops(); return; }
+  try{ if(typeof rawData!=='undefined'&&rawData&&rawData.length) persistLocal(); }catch(e){}
+  localStorage.setItem(LS_SHOP_ACTIVE,id);
+  location.reload();
+}
+function renameShop(id){
+  const list=getShops(), s=list.find(x=>x.id===id);
+  if(!s)return;
+  const v=prompt('Как называть этот магазин?',s.name);
+  if(v===null)return;
+  const name=v.trim();
+  if(!name)return;
+  s.name=name; saveShops(list); renderShops(); renderShopChip();
+}
+function removeShop(id){
+  if(id===MAIN_SHOP)return;
+  const s=getShops().find(x=>x.id===id);
+  if(!s)return;
+  let rows=0,adj=0;
+  try{ rows=(JSON.parse(LS.getOf('ozon_rawdata',id)||'[]')||[]).length; }catch(e){}
+  try{ adj=(JSON.parse(LS.getOf('ozon_adjustments',id)||'[]')||[]).length; }catch(e){}
+  const nl=String.fromCharCode(10);
+  if(!confirm('Отключить магазин «'+s.name+'»?'+nl+nl
+    +'Вместе с ним удалятся его ключ Ozon, остатки ('+rows+' строк), продажи, отправки ('+adj+') и сроки доставки.'
+    +nl+'Общее — товары, укладки, коробки, упаковщики — останется.'+nl+nl+'Отменить это нельзя.'))return;
+  SHOP_KEYS.forEach(k=>{ try{ localStorage.removeItem(shopKeyFor(k,id)); }catch(e){} });
+  saveShops(getShops().filter(x=>x.id!==id));
+  if(activeShopId()===id||id===localStorage.getItem(LS_SHOP_ACTIVE)){ localStorage.setItem(LS_SHOP_ACTIVE,MAIN_SHOP); location.reload(); return; }
+  renderShops(); renderShopChip();
+}
+/** Фишка в шапке: показываем, только когда магазинов больше одного. */
+function renderShopChip(){
+  const el=document.getElementById('shop-wrap');
+  if(el) el.innerHTML=manyShops()
+    ? `<span class="shop-chip" onclick="openShops()" title="Сейчас открыт этот магазин. Нажми, чтобы переключиться — остатки, продажи и заявки сменятся вместе с ним.">🏪 ${escHtml(activeShop().name)}</span>`
+    : '';
+  const note=document.getElementById('shops-note');
+  if(note) note.textContent=manyShops()?activeShop().name:'один магазин';
+}
 function storageBlockHtml(){
   const st=storagePersisted===true?'<span style="color:var(--green)">защищено от очистки</span>'
     :storagePersisted===false?'<span style="color:var(--amber)">обычное — браузер может стереть при нехватке места</span>'
@@ -3116,7 +3287,7 @@ function ozonPanelHtml(){
   const open=lsGet(LS_OZON_OPEN,false)===true;
   const keys=getOzonKeys(), cache=getOzonCache();
   const head=`<div class="section-label" style="margin-top:2rem;display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap">
-    <span style="cursor:pointer" onclick="toggleOzonPanel()">${open?'▾':'▸'} Ozon API · заявки на поставку</span>
+    <span style="cursor:pointer" onclick="toggleOzonPanel()">${open?'▾':'▸'} Ozon API · заявки на поставку${manyShops()?` · <span style="color:var(--accent)">${escHtml(activeShop().name)}</span>`:''}</span>
     <span style="font-size:11px;font-family:var(--font);text-transform:none;letter-spacing:0;color:${keys?'var(--green)':'var(--muted)'}">${keys?'подключено · Client-Id '+escHtml(keys.clientId):'не подключено'}${cache.updatedAt?' · обновлено '+ozonWhen(cache.updatedAt):''}</span></div>`;
   if(!open) return head;
   let body;
@@ -3293,7 +3464,7 @@ function leadBlockHtml(){
         onchange="leadSetManual('${escHtml(c)}',this.value)" title="задать срок вручную, пусто — считать по поставкам">
     </div>`;
   }).join('');
-  const scanAt=Number(localStorage.getItem(LS_LEAD_SCAN)||0);
+  const scanAt=Number(LS.get(LS_LEAD_SCAN)||0);
   const changed=leadTrendCount(all);
   return `<details style="margin-top:12px"><summary style="cursor:pointer;font-size:12px;color:var(--muted)">Сроки доставки до кластеров${changed?` · <span style="color:var(--amber)">изменились у ${changed}</span>`:''}</summary>
     <div class="hint" style="margin:8px 0 10px">Срок считается по своим поставкам: от таймслота до даты прибытия на склад, которую отдаёт Ozon. Он прибавляется к периоду в расчёте «нужно отправить», поэтому в дальние кластеры дашборд просит больше и раньше. Своего срока доставки Ozon не публикует, так что сверять можно только по заявкам.</div>
@@ -3340,7 +3511,7 @@ const DEFAULT_TRANSPORT_BOXES=[
 let TRANSPORT_BOXES=[], TBOX={};
 function loadTransportBoxes(){
   let raw=null;
-  try{ raw=JSON.parse(localStorage.getItem(LS_TBOX_TYPES)||'null'); }catch{}
+  try{ raw=JSON.parse(LS.get(LS_TBOX_TYPES)||'null'); }catch{}
   const list=Array.isArray(raw)&&raw.length?raw:JSON.parse(JSON.stringify(DEFAULT_TRANSPORT_BOXES));
   // фиолетовую из старых сохранений (лежала плашмя 20×20×8) ставим на ребро
   list.forEach(b=>{ if(b.id==='purple'&&b.w===20&&b.d===20&&b.h===8){ [b.h,b.d]=[b.d,b.h]; } });
@@ -3355,9 +3526,9 @@ const DEFAULT_PACK_RULES={
   'PF-СК-D55-WH-PG':[{box:'big',qty:105},{box:'big',qty:90,label:'3 слоя'},{box:'big',qty:60,label:'2 слоя'},{box:'tall',qty:36}],
   'NZ-HR-AZ-3-WH-PG':[{box:'tall',qty:36},{box:'purple',qty:18}],
 };
-function lsGet(k,def){ try{ const v=localStorage.getItem(k); return v?JSON.parse(v):def; }catch{ return def; } }
+function lsGet(k,def){ try{ const v=LS.get(k); return v?JSON.parse(v):def; }catch{ return def; } }
 function getPackRules(){ return lsGet(LS_PACK_RULES,JSON.parse(JSON.stringify(DEFAULT_PACK_RULES))); }
-function savePackRules(r){ localStorage.setItem(LS_PACK_RULES,JSON.stringify(r)); scheduleSave(); }
+function savePackRules(r){ LS.set(LS_PACK_RULES,JSON.stringify(r)); scheduleSave(); }
 /* Версии товара. Один и тот же артикул пакуем по-разному: обычный — в коробочках, ZIP — в
    зиплоках, и в большую коробку их влезает разное число. Для Озона это один товар, поэтому
    в потребностях, покрытии и заявках версии не различаются: они живут только в упаковке —
@@ -3367,7 +3538,7 @@ function savePackRules(r){ localStorage.setItem(LS_PACK_RULES,JSON.stringify(r))
 const LS_VARIANTS='ozon_pack_variants';
 const VARIANT_BASE={id:'',name:'обычная'};
 function getVariants(){ const v=lsGet(LS_VARIANTS,{}); return (v&&typeof v==='object'&&!Array.isArray(v))?v:{}; }
-function saveVariants(v){ localStorage.setItem(LS_VARIANTS,JSON.stringify(v)); scheduleSave(); }
+function saveVariants(v){ LS.set(LS_VARIANTS,JSON.stringify(v)); scheduleSave(); }
 function variantExtras(art){ const l=getVariants()[art]; return Array.isArray(l)?l.filter(x=>x&&x.id):[]; }
 function hasVariants(art){ return variantExtras(art).length>0; }
 function variantsOf(art){ return [VARIANT_BASE].concat(variantExtras(art)); }
@@ -3425,7 +3596,7 @@ function variantOfForm(el){ const s=el?el.querySelector('.v-sel'):null; return s
 function getPackOrder(){ return lsGet(LS_PACK_ORDER,[]); }
 function getPackNotes(){ return lsGet(LS_PACK_NOTES,{}); }
 function getTboxLog(){ return lsGet(LS_TBOX_LOG,[]); }
-function saveTboxLog(l){ localStorage.setItem(LS_TBOX_LOG,JSON.stringify(l)); scheduleSave(); }
+function saveTboxLog(l){ LS.set(LS_TBOX_LOG,JSON.stringify(l)); scheduleSave(); }
 function escHtml(s){ return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 // Единый нейтральный цвет заполнения и номеров: цвета товаров путались с цветными коробками.
 function packColor(){ return '#4b5563'; }
@@ -3452,7 +3623,7 @@ function getPackAdjs(){ return getAdjs(); }
 const LEFTOVER_CLUSTER='Остатки';
 // Свёрнут ли блок «Остатки» в приоритетах — удобство этого браузера, в облако не уходит.
 let leftoversCollapsed=lsGet('ozon_leftovers_collapsed',false)===true;
-function toggleLeftovers(){ leftoversCollapsed=!leftoversCollapsed; localStorage.setItem('ozon_leftovers_collapsed',JSON.stringify(leftoversCollapsed)); redraw(); }
+function toggleLeftovers(){ leftoversCollapsed=!leftoversCollapsed; LS.set('ozon_leftovers_collapsed',JSON.stringify(leftoversCollapsed)); redraw(); }
 // Краткая сводка для свёрнутого блока: «Форма 7 см 30 · Лилии 20».
 function leftoversSummary(){
   return leftoverKeys().map(k=>[k,plannedLeftoverKey(k)]).filter(([,q])=>q>0)
@@ -3479,7 +3650,7 @@ function plannedLeftoverKey(key){
 // занимали одиннадцать рядов таблицы приоритетов и сбивали чтение.
 // Свёрнут ли блок колец — удобство этого браузера.
 let ringsCollapsed=lsGet('ozon_rings_collapsed',false)===true;
-function toggleRings(){ ringsCollapsed=!ringsCollapsed; localStorage.setItem('ozon_rings_collapsed',JSON.stringify(ringsCollapsed)); redraw(); }
+function toggleRings(){ ringsCollapsed=!ringsCollapsed; LS.set('ozon_rings_collapsed',JSON.stringify(ringsCollapsed)); redraw(); }
 /* Раскрытия у плитки больше нет: всё, что в нём было — кластеры без товара, склад и путь —
    ушло в подсказку при наведении, а клик по плитке теперь включает и выключает товар.
    Галочка в углу была мелкой мишенью на плитке, которая и так ничего другого не делала. */
@@ -3502,7 +3673,7 @@ function getBoxesOff(){ try{ return new Set(lsGet(LS_BOXES_OFF,[])); }catch(e){ 
 function toggleBoxOff(id){
   const s=getBoxesOff();
   s.has(id)?s.delete(id):s.add(id);
-  localStorage.setItem(LS_BOXES_OFF,JSON.stringify([...s]));
+  LS.set(LS_BOXES_OFF,JSON.stringify([...s]));
   redraw();
   const dlg=document.getElementById('pack-ctor-dlg');
   if(dlg&&dlg.open) rerenderPackCtor();
@@ -3725,13 +3896,13 @@ function buildPackTask(){
 // Сохраняет новый порядок товаров в задании (остальные артикулы из старого порядка — в хвост).
 function savePackOrder(cur){
   const rest=getPackOrder().filter(a=>!cur.includes(a));
-  localStorage.setItem(LS_PACK_ORDER,JSON.stringify([...cur,...rest]));
+  LS.set(LS_PACK_ORDER,JSON.stringify([...cur,...rest]));
   scheduleSave();
 }
 function setPackNote(art,val){
   const n=getPackNotes();
   if(val.trim()) n[art]=val.trim(); else delete n[art];
-  localStorage.setItem(LS_PACK_NOTES,JSON.stringify(n));
+  LS.set(LS_PACK_NOTES,JSON.stringify(n));
   scheduleSave();
   paintPackCanvases();
 }
@@ -3965,7 +4136,9 @@ function pkDate(d){ return `${String(d.getDate()).padStart(2,'0')}.${String(d.ge
 function pkUnits(task){ return task.items.reduce((s,i)=>s+i.total,0); }
 function packSubtitle(task,d){
   const units=pkUnits(task), boxes=Object.values(task.boxTotals).reduce((s,c)=>s+c,0);
-  return `${pkDate(d)} · ${units} ${pkPlural(units,'коробочка','коробочки','коробочек')} → ${boxes} ${pkPlural(boxes,'коробка','коробки','коробок')}`;
+  // Магазин — первым: задание уходит в цех картинкой, и по ней же оформляют заявку.
+  const shop=manyShops()?activeShop().name+' · ':'';
+  return `${shop}${pkDate(d)} · ${units} ${pkPlural(units,'коробочка','коробочки','коробочек')} → ${boxes} ${pkPlural(boxes,'коробка','коробки','коробок')}`;
 }
 function packTotalsLine(task){ return Object.entries(task.boxTotals).map(([b,c])=>`${TBOX[b].name} × ${c}`).join('   ·   '); }
 
@@ -4293,7 +4466,7 @@ function pdSave(){
       err.push('товар «'+c.name+'» уже есть среди товаров из Озона');
   });
   if(err.length){ packDraftMsg='⚠ '+[...new Set(err)].join('; '); rerenderPackCtor(); return; }
-  localStorage.setItem(LS_TBOX_TYPES,JSON.stringify(d.boxes.map(b=>({id:b.id,name:b.name,w:b.w,d:b.d,h:b.h,color:b.color}))));
+  LS.set(LS_TBOX_TYPES,JSON.stringify(d.boxes.map(b=>({id:b.id,name:b.name,w:b.w,d:b.d,h:b.h,color:b.color}))));
   loadTransportBoxes();
   /* Версии сохраняем раньше укладок: новой версии нужен id, по нему строится ключ укладки.
      Укладки удалённой версии уже убраны из черновика, а её коробки в работе становятся
@@ -4338,11 +4511,11 @@ function pdSave(){
   if(hidChanged) saveHiddenArticles(hid);
   const labels={};
   (d.labels||[]).forEach(l=>{ const n=String(l.name||'').trim(); if(n&&n!==(PACK_NAMES[l.article]||artName(l.article))) labels[l.article]=n; });
-  localStorage.setItem(LS_PACK_LABELS,JSON.stringify(labels));
+  LS.set(LS_PACK_LABELS,JSON.stringify(labels));
   const codes={};
   (d.labels||[]).forEach(l=>{ const c=String(l.code||'').trim(); if(c&&c!==(DEFAULT_SHEET_CODES[l.article]||'')) codes[l.article]=c; });
   (d.custom||[]).forEach(l=>{ const c=String(l.code||'').trim(); if(c) codes[l.article]=c; });
-  localStorage.setItem(LS_SHEET_CODES,JSON.stringify(codes));
+  LS.set(LS_SHEET_CODES,JSON.stringify(codes));
   packDraft=makePackDraft(); packDraftMsg='✓ сохранено';
   rerenderPackCtor();
   redraw();
@@ -4570,11 +4743,11 @@ const LS_ADJ='ozon_adjustments',LS_PREV='ozon_prev_transit',LS_LOG='ozon_load_lo
 const LS_RAWDATA='ozon_rawdata', LS_SALESDAILY='ozon_salesdaily', LS_PERIOD='ozon_period';
 function persistLocal(){
   try{
-    if(rawData) localStorage.setItem(LS_RAWDATA,JSON.stringify(rawData));
-    if(salesDaily) localStorage.setItem(LS_SALESDAILY,JSON.stringify(compactSalesDaily(salesDaily)));
-    localStorage.setItem(LS_PERIOD,String(currentPeriod));
+    if(rawData) LS.set(LS_RAWDATA,JSON.stringify(rawData));
+    if(salesDaily) LS.set(LS_SALESDAILY,JSON.stringify(compactSalesDaily(salesDaily)));
+    LS.set(LS_PERIOD,String(currentPeriod));
     // Отметка времени последнего локального изменения — по ней решаем, свежее ли облако.
-    localStorage.setItem('ozon_local_saved_at',new Date().toISOString());
+    LS.set('ozon_local_saved_at',new Date().toISOString());
     saveWarn('');
   }catch(e){
     console.log('persistLocal error (квота localStorage?):',e);
@@ -4598,11 +4771,11 @@ function saveWarn(msg){
 function loadLocal(){
   let loadedAny=false;
   try{
-    const rd=localStorage.getItem(LS_RAWDATA);
+    const rd=LS.get(LS_RAWDATA);
     if(rd){ const arr=JSON.parse(rd); if(Array.isArray(arr)&&arr.length){ rawData=arr; loadedAny=true; } }
-    const sd=localStorage.getItem(LS_SALESDAILY);
+    const sd=LS.get(LS_SALESDAILY);
     if(sd){ const obj=JSON.parse(sd); if(obj&&Object.keys(obj).length){ salesDaily=expandSalesDaily(obj); loadedAny=true; } }
-    const pr=localStorage.getItem(LS_PERIOD);
+    const pr=LS.get(LS_PERIOD);
     if(pr) currentPeriod=parseInt(pr)||currentPeriod;
   }catch(e){ console.log('loadLocal error:',e); }
   /* Сверку с Ozon делаем и при открытии: выгрузка остатков могла не меняться, а заявки за это
@@ -4716,6 +4889,39 @@ function cloudStatusText(){
   else { s.textContent='не настроена'; s.style.color='var(--amber)'; }
 }
 
+/* ===== ОБЛАКО И МАГАЗИНЫ =====
+   В облаке один файл состояния. Данные первого магазина лежат в нём как раньше, на верхнем
+   уровне: старый файл читается новой версией, а старая версия продолжает читать новый —
+   она просто не видит раздел shops. Остальные магазины складываются в shops[id].
+   Так не понадобилось менять Apps Script: скрипту всё равно, что внутри.
+
+   Отметка свежести у каждого магазина своя (shopSavedAt): общий savedAt сдвигается при
+   любой записи, и без этого сохранение второго магазина выглядело бы для первого как
+   «облако новее» — и откатывало бы его свежие данные. */
+const CLOUD_SHOP_FIELDS=['adjustments','log','rawData','rawDataC','salesDaily','salesDailyC','leadTimes','hiddenArticles'];
+/** Разложить собранную запись по разделам: свои поля магазина — в его раздел. */
+function cloudSplitShop(record,existing){
+  const id=activeShopId();
+  record.shopSavedAt={...(existing.shopSavedAt||{}),[id]:record.savedAt};
+  if(id===MAIN_SHOP) return record;                 // первый магазин живёт на верхнем уровне
+  const mine={};
+  CLOUD_SHOP_FIELDS.forEach(f=>{
+    if(record[f]!==undefined) mine[f]=record[f];
+    // верхний уровень принадлежит первому магазину — возвращаем ему его значения
+    if(existing[f]!==undefined) record[f]=existing[f]; else delete record[f];
+  });
+  record.shops={...(existing.shops||{}),[id]:mine};
+  return record;
+}
+/** Обратное: подмешать раздел магазина поверх верхнего уровня, чтобы читающий код не менялся. */
+function cloudPickShop(rec){
+  const id=activeShopId();
+  if(id===MAIN_SHOP) return rec;
+  const mine=(rec&&rec.shops&&rec.shops[id])||{};
+  const out={...rec};
+  CLOUD_SHOP_FIELDS.forEach(f=>{ if(mine[f]!==undefined) out[f]=mine[f]; else delete out[f]; });
+  return out;
+}
 async function saveToCloud(){
   if(!getSheetCfg())return; // синхронизация не настроена — работаем только локально
   try{
@@ -4758,6 +4964,7 @@ async function saveToCloud(){
     record.packVariants=getVariants();   // версии товара: ZIP и прочие упаковки
     record.packLabels=getPackLabels(); record.packers=getPackers(); record.packAssign=getAssign(); record.packWho=getPackWho(); record.sheetCodes=getSheetCodes(); record.packOrder=getPackOrder(); record.packNotes=getPackNotes(); record.transportBoxes=getTboxLog(); record.transportTypes=keepCloudLater(lsGet(LS_TBOX_TYPES,null),null,existing.transportTypes); // задание упаковщику
 
+    cloudSplitShop(record,existing);
     const body=JSON.stringify(record);
     const sizeKB=(body.length/1024).toFixed(1);
     let resp;
@@ -4766,7 +4973,7 @@ async function saveToCloud(){
     const s=document.getElementById('cloud-status');
     if(resp.ok){
       if(s){s.textContent='сохранено ✓';s.style.color='var(--green)';}
-      localStorage.setItem('ozon_local_saved_at',record.savedAt); // локал и облако теперь в синхроне
+      LS.set('ozon_local_saved_at',record.savedAt); // локал и облако теперь в синхроне
       let msg=`Сохранено в облако: ${sizeKB} КБ | поставки: ${record.rawDataC?record.rawDataC.length+' строк':'нет'} | продажи: ${record.salesDailyC?Object.keys(record.salesDailyC).length+' дней':'нет'}`;
       cloudDiag(msg);
       /* Записать мало — надо убедиться, что это читается обратно. Прежний скрипт писал все
@@ -4784,7 +4991,7 @@ async function saveToCloud(){
 /** Перечитываем только что сохранённое: целое ли оно и та ли это версия. */
 async function verifyCloud(savedAt){
   try{
-    const back=await driveState('get');
+    const back=await driveState('get');   // сверяем общую отметку файла: писали только что мы
     const rec=back&&back.data;
     const s=document.getElementById('cloud-status');
     if(!rec||back.broken){
@@ -4811,6 +5018,8 @@ async function loadFromCloud(){
     let rec={};
     try{ rec=(await driveState('get')).data||{}; }
     catch(e){ cloudDiag('ОШИБКА чтения с Диска: '+e.message); return; }
+    const cloudShops=rec.shopSavedAt||{};
+    rec=cloudPickShop(rec);   // дальше код работает с данными текущего магазина
     // Диагностика: что реально лежит в облаке
     const keys=Object.keys(rec);
     const rawCount = rec.rawDataC ? rec.rawDataC.length : (rec.rawData ? rec.rawData.length : 0);
@@ -4821,14 +5030,16 @@ async function loadFromCloud(){
     // ЕДИНОЕ решение о свежести: облако новее последнего локального изменения?
     // По нему гейтим ВСЁ — поставки, продажи, отправки, коробки. Если облако старше,
     // ничего из него не применяем: локальные данные свежее и главнее.
-    const localSavedAt=localStorage.getItem('ozon_local_saved_at');
-    const cloudSavedAt=rec.savedAt;
+    const localSavedAt=LS.get('ozon_local_saved_at');
+    // Своя отметка магазина, а не общая по файлу: иначе запись соседнего кабинета
+    // выглядела бы как свежее облако и откатывала бы здешние данные.
+    const cloudSavedAt=cloudShops[activeShopId()]||rec.savedAt;
     const cloudIsNewer = !localSavedAt || (cloudSavedAt && cloudSavedAt>=localSavedAt);
     // Свежесть облака: применяем облачные adjustments/boxes/log ТОЛЬКО если облако новее.
     if(cloudIsNewer){
-      if(rec.adjustments&&rec.adjustments.length>0)localStorage.setItem(LS_ADJ,JSON.stringify(rec.adjustments));
-      if(rec.boxes&&rec.boxes.length>0)localStorage.setItem(LS_BOXES,JSON.stringify(rec.boxes));
-      if(rec.log&&rec.log.length>0)localStorage.setItem(LS_LOG,JSON.stringify(rec.log));
+      if(rec.adjustments&&rec.adjustments.length>0)LS.set(LS_ADJ,JSON.stringify(rec.adjustments));
+      if(rec.boxes&&rec.boxes.length>0)LS.set(LS_BOXES,JSON.stringify(rec.boxes));
+      if(rec.log&&rec.log.length>0)LS.set(LS_LOG,JSON.stringify(rec.log));
     }else{
       cloudDiag(diag+' | ⚠ локальные отправки новее облака — оставлены локальные');
     }
@@ -4837,26 +5048,26 @@ async function loadFromCloud(){
     // Список артикулов и галочки из облака — ТОЛЬКО если облако новее (иначе затрёт свежий выбор).
     if(cloudIsNewer){
       if(Array.isArray(rec.allArticles)) addKnownArticles(rec.allArticles);
-      if(rec.leadTimes&&typeof rec.leadTimes==='object') localStorage.setItem(LS_LEAD,JSON.stringify(rec.leadTimes));
-      if(Array.isArray(rec.hiddenArticles)) localStorage.setItem(LS_HIDDEN_ARTICLES,JSON.stringify(rec.hiddenArticles));
-      if(rec.customArticles&&typeof rec.customArticles==='object'){ localStorage.setItem(LS_CUSTOM_ARTS,JSON.stringify(rec.customArticles)); loadCustomArts(); }
-      if(rec.nyPlan&&typeof rec.nyPlan==='object') localStorage.setItem(LS_NY,JSON.stringify(rec.nyPlan));
-      if(rec.packRules) localStorage.setItem(LS_PACK_RULES,JSON.stringify(rec.packRules));
-      if(rec.packVariants&&typeof rec.packVariants==='object') localStorage.setItem(LS_VARIANTS,JSON.stringify(rec.packVariants));
-      if(rec.packLabels) localStorage.setItem(LS_PACK_LABELS,JSON.stringify(rec.packLabels));
-      if(Array.isArray(rec.packers)&&rec.packers.length) localStorage.setItem(LS_PACKERS,JSON.stringify(rec.packers));
-      if(rec.packAssign) localStorage.setItem(LS_PACK_ASSIGN,JSON.stringify(rec.packAssign));
-      if(typeof rec.packWho==='string') localStorage.setItem(LS_PACK_WHO,JSON.stringify(rec.packWho));
-      if(rec.sheetCodes) localStorage.setItem(LS_SHEET_CODES,JSON.stringify(rec.sheetCodes));
-      if(Array.isArray(rec.transportTypes)&&rec.transportTypes.length){ localStorage.setItem(LS_TBOX_TYPES,JSON.stringify(rec.transportTypes)); loadTransportBoxes(); }
-      if(Array.isArray(rec.packOrder)) localStorage.setItem(LS_PACK_ORDER,JSON.stringify(rec.packOrder));
-      if(rec.packNotes) localStorage.setItem(LS_PACK_NOTES,JSON.stringify(rec.packNotes));
-      if(Array.isArray(rec.transportBoxes)&&rec.transportBoxes.length) localStorage.setItem(LS_TBOX_LOG,JSON.stringify(rec.transportBoxes));
-      if(Array.isArray(rec.boxTypes)&&rec.boxTypes.length){ localStorage.setItem(LS_BOX_TYPES,JSON.stringify(rec.boxTypes)); loadBoxTypes(); }
+      if(rec.leadTimes&&typeof rec.leadTimes==='object') LS.set(LS_LEAD,JSON.stringify(rec.leadTimes));
+      if(Array.isArray(rec.hiddenArticles)) LS.set(LS_HIDDEN_ARTICLES,JSON.stringify(rec.hiddenArticles));
+      if(rec.customArticles&&typeof rec.customArticles==='object'){ LS.set(LS_CUSTOM_ARTS,JSON.stringify(rec.customArticles)); loadCustomArts(); }
+      if(rec.nyPlan&&typeof rec.nyPlan==='object') LS.set(LS_NY,JSON.stringify(rec.nyPlan));
+      if(rec.packRules) LS.set(LS_PACK_RULES,JSON.stringify(rec.packRules));
+      if(rec.packVariants&&typeof rec.packVariants==='object') LS.set(LS_VARIANTS,JSON.stringify(rec.packVariants));
+      if(rec.packLabels) LS.set(LS_PACK_LABELS,JSON.stringify(rec.packLabels));
+      if(Array.isArray(rec.packers)&&rec.packers.length) LS.set(LS_PACKERS,JSON.stringify(rec.packers));
+      if(rec.packAssign) LS.set(LS_PACK_ASSIGN,JSON.stringify(rec.packAssign));
+      if(typeof rec.packWho==='string') LS.set(LS_PACK_WHO,JSON.stringify(rec.packWho));
+      if(rec.sheetCodes) LS.set(LS_SHEET_CODES,JSON.stringify(rec.sheetCodes));
+      if(Array.isArray(rec.transportTypes)&&rec.transportTypes.length){ LS.set(LS_TBOX_TYPES,JSON.stringify(rec.transportTypes)); loadTransportBoxes(); }
+      if(Array.isArray(rec.packOrder)) LS.set(LS_PACK_ORDER,JSON.stringify(rec.packOrder));
+      if(rec.packNotes) LS.set(LS_PACK_NOTES,JSON.stringify(rec.packNotes));
+      if(Array.isArray(rec.transportBoxes)&&rec.transportBoxes.length) LS.set(LS_TBOX_LOG,JSON.stringify(rec.transportBoxes));
+      if(Array.isArray(rec.boxTypes)&&rec.boxTypes.length){ LS.set(LS_BOX_TYPES,JSON.stringify(rec.boxTypes)); loadBoxTypes(); }
     }else{
       // локальный выбор свежее — но новые артикулы из облака всё равно добавим в список (это не сбрасывает галочки)
       if(Array.isArray(rec.allArticles)) addKnownArticles(rec.allArticles);
-      if(rec.leadTimes&&typeof rec.leadTimes==='object') localStorage.setItem(LS_LEAD,JSON.stringify(rec.leadTimes));
+      if(rec.leadTimes&&typeof rec.leadTimes==='object') LS.set(LS_LEAD,JSON.stringify(rec.leadTimes));
     }
     refreshFocus();
     priorityFilters.articles=new Set(FOCUS);
@@ -4946,9 +5157,9 @@ let salesRaw=null, salesDaily=null, salesGran='day', salesMetric='qty', salesPer
 /* Запланированные отправки дашборд прибавляет к «в пути»: так видно будущую картину.
    Но иногда нужно посмотреть, что на складе на самом деле — для этого переключатель. */
 const LS_COUNT_PLANNED='ozon_count_planned';
-function countPlanned(){ return localStorage.getItem(LS_COUNT_PLANNED)!=='0'; }
+function countPlanned(){ return LS.get(LS_COUNT_PLANNED)!=='0'; }
 function toggleCountPlanned(){
-  try{ localStorage.setItem(LS_COUNT_PLANNED,countPlanned()?'0':'1'); }catch(e){}
+  try{ LS.set(LS_COUNT_PLANNED,countPlanned()?'0':'1'); }catch(e){}
   redraw();
 }
 /* Продажи в выгрузке — средние Ozon за 28 дней. В декабре и на распродажах они отстают от
@@ -4961,7 +5172,7 @@ function paceDays(){
   const v=Number(lsGet(LS_PACE,14));
   return v===0?0:(Number.isFinite(v)&&v>=3&&v<=28?v:14);
 }
-function setPaceDays(d){ localStorage.setItem(LS_PACE,JSON.stringify(d)); scheduleSave(); redraw(); }
+function setPaceDays(d){ LS.set(LS_PACE,JSON.stringify(d)); scheduleSave(); redraw(); }
 function salesPaceRatio(days){
   if(!salesDaily||!days) return null;
   const day=d=>new Date(Date.now()-d*86400000).toISOString().slice(0,10);
@@ -4989,6 +5200,7 @@ function paceChipsHtml(){
     ${on&&!p?`<span class="ctl-cap" style="color:var(--amber)" title="нужна история продаж по дням — загрузи её на вкладке «Продажи»">нет данных</span>`:''}</span>`;
 }
 function redraw(){
+  renderShopChip();
   // Новогодний горизонт тает с каждым днём — пересчитываем его перед каждой отрисовкой.
   if(nyOn()) currentPeriod=nyPlan().period;
   const tab=document.getElementById('ny-tab');
@@ -5034,7 +5246,7 @@ function autoPlanMaxArts(){
 }
 function autoPlanSetMaxArts(v){
   const n=Math.max(1,Math.min(20,Math.round(Number(v)||5)));
-  localStorage.setItem('ozon_autoplan_arts',JSON.stringify(n));
+  LS.set('ozon_autoplan_arts',JSON.stringify(n));
   autoPlanList=autoPlanBuild(autoPlanTarget); renderAutoPlan();
 }
 function autoPlanTargetUnits(){
@@ -5136,11 +5348,11 @@ function openAutoPlan(){
 function closeAutoPlan(){ const d=document.getElementById('autoplan-dlg'); if(d&&d.open) d.close(); autoPlanList=null; }
 function autoPlanSetTarget(v){
   const n=Math.max(10,Math.min(100000,Math.round(Number(v)||0)));
-  localStorage.setItem('ozon_autoplan_units',JSON.stringify(n));
+  LS.set('ozon_autoplan_units',JSON.stringify(n));
   autoPlanTarget=n; autoPlanList=autoPlanBuild(n); renderAutoPlan();
 }
 function autoPlanResetTarget(){
-  localStorage.removeItem('ozon_autoplan_units');
+  LS.del('ozon_autoplan_units');
   autoPlanTarget=autoPlanTargetUnits(); autoPlanList=autoPlanBuild(autoPlanTarget); renderAutoPlan();
 }
 function autoPlanDrop(i){ if(!autoPlanList)return; autoPlanList.splice(i,1); renderAutoPlan(); }
@@ -5269,8 +5481,8 @@ function pctClass(p){return p>=60?'green':p>=35?'amber':'red';}
 function dayClass(d){return d<=0?'red':d<7?'red':d<14?'amber':'green';}
 
 // ADJUSTMENTS
-function getAdjs(){try{return JSON.parse(localStorage.getItem(LS_ADJ)||'[]');}catch{return[];}}
-function saveAdjs(a){localStorage.setItem(LS_ADJ,JSON.stringify(a));scheduleSave();}
+function getAdjs(){try{return JSON.parse(LS.get(LS_ADJ)||'[]');}catch{return[];}}
+function saveAdjs(a){LS.set(LS_ADJ,JSON.stringify(a));scheduleSave();}
 
 function applyAdjustments(data){
   const adjs=getAdjs();
@@ -5342,7 +5554,7 @@ function adjStage(a){ return a.sent===true?'sent':a.packed===true?'packed':a.lat
 const LS_PLAN_NEXT='ozon_plan_next';
 function planToNext(){ return lsGet(LS_PLAN_NEXT,false)===true; }
 function togglePlanNext(){
-  localStorage.setItem(LS_PLAN_NEXT,JSON.stringify(!planToNext()));
+  LS.set(LS_PLAN_NEXT,JSON.stringify(!planToNext()));
   renderAdjList();
   redraw();
 }
@@ -5498,7 +5710,7 @@ function adjFolded(st){ const v=lsGet(LS_ADJ_FOLD,{})||{}; return typeof v[st]==
 function toggleAdjFold(st){
   const v=lsGet(LS_ADJ_FOLD,{})||{};
   v[st]=!adjFolded(st);
-  localStorage.setItem(LS_ADJ_FOLD,JSON.stringify(v));
+  LS.set(LS_ADJ_FOLD,JSON.stringify(v));
   renderAdjList(); redraw();
 }
 // Общая генерация строк списка отправок — используется и в renderAdjList (#adj-list), и в render() (#adj-list-inline).
@@ -5660,16 +5872,16 @@ function plannedUnits(){
 
 // ===== СКРЫТЫЕ ГРУППЫ И ОТДЕЛЬНЫЕ КЛАСТЕРЫ =====
 // Скрытый кластер (или вся его группа) исключается из карточек покрытия, приоритетов и тепловой карты.
-function getHiddenGroups(){try{return new Set(JSON.parse(localStorage.getItem(LS_HIDDEN_GROUPS)||'[]'));}catch{return new Set();}}
-function saveHiddenGroups(set){localStorage.setItem(LS_HIDDEN_GROUPS,JSON.stringify([...set]));scheduleSave();}
+function getHiddenGroups(){try{return new Set(JSON.parse(LS.get(LS_HIDDEN_GROUPS)||'[]'));}catch{return new Set();}}
+function saveHiddenGroups(set){LS.set(LS_HIDDEN_GROUPS,JSON.stringify([...set]));scheduleSave();}
 function toggleHiddenGroup(name){
   const s=getHiddenGroups();
   if(s.has(name))s.delete(name);else s.add(name);
   saveHiddenGroups(s);
   redraw();
 }
-function getHiddenClusters(){try{return new Set(JSON.parse(localStorage.getItem(LS_HIDDEN_CLUSTERS)||'[]'));}catch{return new Set();}}
-function saveHiddenClusters(set){localStorage.setItem(LS_HIDDEN_CLUSTERS,JSON.stringify([...set]));scheduleSave();}
+function getHiddenClusters(){try{return new Set(JSON.parse(LS.get(LS_HIDDEN_CLUSTERS)||'[]'));}catch{return new Set();}}
+function saveHiddenClusters(set){LS.set(LS_HIDDEN_CLUSTERS,JSON.stringify([...set]));scheduleSave();}
 function hideCluster(name){
   if(!name)return;
   const s=getHiddenClusters();s.add(name);saveHiddenClusters(s);redraw();
@@ -5686,11 +5898,11 @@ function isClusterHidden(cluster,hiddenGroups,hiddenClusters){
   return false;
 }
 
-function getPrevTransit(){try{return JSON.parse(localStorage.getItem(LS_PREV)||'{}');}catch{return {};}}
+function getPrevTransit(){try{return JSON.parse(LS.get(LS_PREV)||'{}');}catch{return {};}}
 function savePrevTransit(data){
   // Храним transit по паре SKU+кластер (используется логом изменений addLogEntry).
   const snap={};data.forEach(r=>{snap[r.article+'|'+r.cluster]=r.transit;});
-  localStorage.setItem(LS_PREV,JSON.stringify(snap));
+  LS.set(LS_PREV,JSON.stringify(snap));
 }
 
 // Сколько ждём, прежде чем считать отгруженное «доехавшим» по косвенным признакам.
@@ -5711,7 +5923,7 @@ function undoEarlyArrivals(){
     if(!sent||!when)return;
     if(when-sent<ARRIVE_GRACE_MS){ delete a.arrived; delete a.arrivedAt; back++; }
   });
-  localStorage.setItem('ozon_fix_early_arrivals','true');
+  LS.set('ozon_fix_early_arrivals','true');
   if(back){ saveAdjs(adjs); console.log('Возвращено в учёт отправок: '+back); }
   return back;
 }
@@ -5748,7 +5960,7 @@ function undoNotHandedOver(flag){
     const row=(rawData||[]).find(r=>r.article===a.article&&r.cluster===a.cluster);
     a.baseTransit=row?row.transit+(row.requested||0):0;
   });
-  localStorage.setItem(flag,'true');
+  LS.set(flag,'true');
   if(back){ saveAdjs(adjs); console.log('Возвращено в учёт непереданных отправок: '+back); }
   return back;
 }
@@ -5918,7 +6130,7 @@ function confirmAccForm(article,cluster,inputId,formId){
 }
 
 function toggleHeatmap(){
-  localStorage.setItem('ozon_heatmap_open',JSON.stringify(lsGet('ozon_heatmap_open',false)!==true));
+  LS.set('ozon_heatmap_open',JSON.stringify(lsGet('ozon_heatmap_open',false)!==true));
   redraw();
 }
 function toggleAccordion(id){
@@ -5975,11 +6187,11 @@ let priorityFilters = { articles: new Set(FOCUS), sortBy: 'score' };
 
 // Товары включаются только галочками «Товары в расчёте» — отдельного фильтра больше нет.
 function toggleFiltersOpen(){
-  localStorage.setItem('ozon_filters_open',JSON.stringify(lsGet('ozon_filters_open',false)!==true));
+  LS.set('ozon_filters_open',JSON.stringify(lsGet('ozon_filters_open',false)!==true));
   redraw();
 }
 function toggleArtsPanel(){
-  localStorage.setItem('ozon_arts_open',JSON.stringify(lsGet('ozon_arts_open',true)===false));
+  LS.set('ozon_arts_open',JSON.stringify(lsGet('ozon_arts_open',true)===false));
   redraw();
 }
 function toggleArticleFilter(art){
@@ -6003,8 +6215,8 @@ function confirmInlineSend(article,cluster,inputId,formId){
 }
 
 // LOG
-function getLog(){try{return JSON.parse(localStorage.getItem(LS_LOG)||'[]');}catch{return[];}}
-function saveLog(l){localStorage.setItem(LS_LOG,JSON.stringify(l.slice(0,50)));}
+function getLog(){try{return JSON.parse(LS.get(LS_LOG)||'[]');}catch{return[];}}
+function saveLog(l){LS.set(LS_LOG,JSON.stringify(l.slice(0,50)));}
 
 function addLogEntry(newData,reportDate){
   const prev=getPrevTransit();
@@ -6060,8 +6272,8 @@ function renderLog(){
 }
 
 // BOXES
-function getBoxLog(){try{return JSON.parse(localStorage.getItem(LS_BOXES)||'[]');}catch{return[];}}
-function saveBoxLog(l){localStorage.setItem(LS_BOXES,JSON.stringify(l));scheduleSave();}
+function getBoxLog(){try{return JSON.parse(LS.get(LS_BOXES)||'[]');}catch{return[];}}
+function saveBoxLog(l){LS.set(LS_BOXES,JSON.stringify(l));scheduleSave();}
 
 function calcBoxCount(type){
   let count=0;
@@ -6332,12 +6544,12 @@ function getProfile(){
   const base={...HARDCODED_PROFILE};
   // localStorage перезаписывает только там где есть непустые данные
   try{
-    const saved=JSON.parse(localStorage.getItem(LS_PROFILE)||'{}');
+    const saved=JSON.parse(LS.get(LS_PROFILE)||'{}');
     Object.entries(saved).forEach(([k,v])=>{ if(v>0) base[k]=v; });
   }catch{}
   return base;
 }
-function saveProfile(p){localStorage.setItem(LS_PROFILE,JSON.stringify(p));}
+function saveProfile(p){LS.set(LS_PROFILE,JSON.stringify(p));}
 
 
 function processRows(rows,useProfile=true){
@@ -6403,11 +6615,93 @@ function processRows(rows,useProfile=true){
   return [...real,...virtual];
 }
 
+/* ===== СВОДКА ПО МАГАЗИНАМ =====
+   Потребность соседнего магазина считаем по его же сохранённым данным, не трогая глобальные:
+   переключение магазина перезагружает страницу, а сводка должна показываться без этого.
+   Формула та же, что в приоритетах: продажи × (период + дорога) − уже есть. */
+function shopLeadDaysFn(id){
+  if(id===activeShopId()) return c=>leadDays(c).days;
+  let d={}; try{ d=JSON.parse(LS.getOf(LS_LEAD,id)||'{}')||{}; }catch(e){}
+  const known={};
+  Object.entries(d).forEach(([k,r])=>{
+    if(r&&r.manual>0){ known[k]=Math.round(r.manual); return; }
+    const p=leadPick(r);
+    if(p.list.length) known[k]=median(p.list.map(x=>x.days));
+  });
+  const v=Object.values(known), base=v.length>=2?median(v):null;
+  return c=>known[leadKey(c)]||base||LEAD_DEFAULT;
+}
+/** Что магазину нужно отправить: штуки и кластеры с дефицитом. activeData — уже посчитанные
+    строки текущего магазина (с отправками и темпом), чтобы сводка не расходилась с таблицей. */
+function shopNeed(id,activeData){
+  const act=id===activeShopId();
+  let rows=[];
+  if(act) rows=activeData||[];
+  else{
+    try{ rows=JSON.parse(LS.getOf(LS_RAWDATA,id)||'[]')||[]; }catch(e){}
+    if(!Array.isArray(rows)) rows=[];
+    if(countPlanned()){
+      let adjs=[]; try{ adjs=JSON.parse(LS.getOf(LS_ADJ,id)||'[]')||[]; }catch(e){}
+      const extra={};
+      (Array.isArray(adjs)?adjs:[]).forEach(a=>{
+        if(!a||a.arrived===true||adjHidden(a))return;
+        const k=a.article+'|'+a.cluster;
+        extra[k]=(extra[k]||0)+(a.qty||0);
+      });
+      rows=rows.map(r=>{ const e=extra[r.article+'|'+r.cluster]||0; return e?{...r,total:(r.total||0)+e}:r; });
+    }
+  }
+  const nRows=rows.length;
+  // Скрытое у себя не считаем: товар снят с продажи или кластер отключён — потребности нет.
+  let hArts, hGroups, hClusters;
+  if(act){ hArts=getHiddenArticles(); hGroups=getHiddenGroups(); hClusters=getHiddenClusters(); }
+  else{
+    const read=(k,dflt)=>{ try{ const v=LS.getOf(k,id); return v===null?dflt:new Set(JSON.parse(v)); }catch(e){ return new Set(); } };
+    hArts=read(LS_HIDDEN_ARTICLES,new Set(ALL_ARTICLES.filter(a=>!DEFAULT_VISIBLE.includes(a))));
+    hGroups=read(LS_HIDDEN_GROUPS,new Set());
+    hClusters=read(LS_HIDDEN_CLUSTERS,new Set());
+  }
+  const dOf=shopLeadDaysFn(id);
+  let qty=0; const cls=new Set();
+  rows.forEach(r=>{
+    if(!(r.sales>0)||r.cluster===LEFTOVER_CLUSTER)return;
+    if(hArts.has(r.article)||isClusterHidden(r.cluster,hGroups,hClusters))return;
+    const need=Math.round(r.sales*(currentPeriod+dOf(r.cluster))-(r.total||0));
+    if(need>0){ qty+=need; cls.add(r.cluster); }
+  });
+  return {id,qty,clusters:[...cls],rows:nRows};
+}
+function shopsSummaryHtml(data){
+  if(!manyShops()) return '';
+  const act=activeShopId();
+  const parts=getShops().map(s=>shopNeed(s.id,data));
+  const live=parts.filter(p=>p.rows);
+  const total=live.reduce((s,p)=>s+p.qty,0);
+  const cls=new Set(); live.forEach(p=>p.clusters.forEach(c=>cls.add(c)));
+  const cold=parts.filter(p=>!p.rows).map(p=>shopName(p.id));
+  const tot='Сумма потребности по всем магазинам на текущий период: продажи × (период + дорога) − уже есть. '
+    +'Кластер, где не хватает в двух магазинах, в числе кластеров считается один раз.'
+    +(paceDays()?' Поправка темпа продаж применяется только к открытому магазину — у остальных берётся среднее Ozon за 28 дней.':'');
+  const chips=parts.map(p=>{
+    const on=p.id===act;
+    const t=p.rows
+      ?`${p.clusters.length} ${pkPlural(p.clusters.length,'кластер','кластера','кластеров')} с дефицитом · ${p.rows} ${pkPlural(p.rows,'строка','строки','строк')} остатков`+(on?' · этот магазин открыт':' · нажми, чтобы открыть этот магазин')
+      :'остатки не загружены — потребность по этому магазину не посчитать';
+    return `<span class="shop-sum${on?' on':''}" title="${escHtml(t)}"${on?'':` onclick="switchShop('${escHtml(p.id)}')"`}>${escHtml(shopName(p.id))} <b>${p.rows?p.qty.toLocaleString('ru'):'—'}</b></span>`;
+  }).join('');
+  return `<div class="block shop-sum-box">
+    <span class="shop-sum-cap">по ${parts.length} ${pkPlural(parts.length,'магазину','магазинам','магазинам')}</span>
+    <span class="shop-sum-tot" title="${escHtml(tot)}">к отгрузке <b>${total.toLocaleString('ru')} шт</b>${cls.size?` · дефицит в ${cls.size} ${pkPlural(cls.size,'кластере','кластерах','кластерах')}`:''}</span>
+    ${cold.length?`<span class="shop-sum-warn" title="Переключись в этот магазин и загрузи остатки — иначе его потребности в сводке нет">без остатков: ${escHtml(cold.join(', '))}</span>`:''}
+    <span class="shop-sum-list">${chips}</span>
+  </div>`;
+}
+
 // RENDER
 function setPeriod(days,ny){
   currentPeriod=days;
-  if(!ny) localStorage.setItem(LS_NY_ON,'false');
-  localStorage.setItem(LS_PERIOD,String(days)); // запоминаем выбор периода
+  if(!ny) LS.set(LS_NY_ON,'false');
+  LS.set(LS_PERIOD,String(days)); // запоминаем выбор периода
   markPeriodTabs();
   redraw();
 }
@@ -6442,11 +6736,11 @@ function getNyCfg(){
 function setNyCfg(k,v){
   const c=getNyCfg();
   c[k]=(k==='buffer'||k==='kHol'||k==='kPre'||k==='kNow')?Number(String(v).replace(',','.'))||0:v;
-  localStorage.setItem(LS_NY,JSON.stringify(c)); scheduleSave(); redraw();
+  LS.set(LS_NY,JSON.stringify(c)); scheduleSave(); redraw();
 }
 function nyOn(){ return lsGet(LS_NY_ON,false)===true&&nySeason(); }
 function nyNotesOpen(){ return lsGet('ozon_ny_notes',false)===true; }
-function toggleNyNotes(){ localStorage.setItem('ozon_ny_notes',JSON.stringify(!nyNotesOpen())); redraw(); }
+function toggleNyNotes(){ LS.set('ozon_ny_notes',JSON.stringify(!nyNotesOpen())); redraw(); }
 /** Подпись периода: обычный — «28 дней», новогодний — чем он кончается. */
 function periodLabel(){
   if(!nyOn()) return currentPeriod+' дней';
@@ -6457,7 +6751,7 @@ function periodLabel(){
 // Кнопка нужна только пока каникулы впереди: после выхода считать нечего.
 function nySeason(){ return new Date()<new Date(getNyCfg().resume+'T23:59:59'); }
 function setNyPeriod(){
-  localStorage.setItem(LS_NY_ON,'true');
+  LS.set(LS_NY_ON,'true');
   setPeriod(nyPlan().period,true);
 }
 // Средние продажи в день за отрезок — по той же истории, что и график продаж.
@@ -6579,7 +6873,7 @@ function connectOzonFromEmpty(){
   const key=((document.getElementById('up-api-key')||{}).value||'').trim();
   if(!/^\d+$/.test(id)) return say('Client-Id — это число из личного кабинета','var(--red)');
   if(key.length<10) return say('Api-Key выглядит слишком коротким','var(--red)');
-  try{ localStorage.setItem(LS_OZON_KEYS,JSON.stringify({clientId:id,apiKey:key})); }
+  try{ LS.set(LS_OZON_KEYS,JSON.stringify({clientId:id,apiKey:key})); }
   catch(e){ return say('не удалось сохранить ключ: '+e.message,'var(--red)'); }
   say('подключаюсь к Ozon…','var(--accent)');
   renderStocksBtn();
@@ -6689,7 +6983,7 @@ function render(data){
       <div class="adj-list" style="margin-top:0" id="${id}">${adjRows}</div></div>`;
   }
 
-  let html='<div class="dash-view" data-view="plan">'+syncNoteHtml()+backupWarnHtml()+staleWarnHtml()+nyBlockHtml();
+  let html='<div class="dash-view" data-view="plan">'+syncNoteHtml()+backupWarnHtml()+staleWarnHtml()+shopsSummaryHtml(data)+nyBlockHtml();
 
   // Панель галочек: какие артикулы участвуют в карточках, приоритетах и тепловой карте.
   // Данные по скрытым товарам остаются в rawData — прячется только отображение.
@@ -7147,6 +7441,7 @@ document.getElementById('fileInput').addEventListener('change',e=>{if(e.target.f
     }
   }catch(e){ console.log('Восстановление из локала: часть рендера не удалась (возможно, нет связи с CDN):',e); }
   cloudStatusText();
+  renderShopChip();   // какой кабинет открыт — видно с первого взгляда
   if(getSheetCfg()) loadFromCloud(); // состояние догоняет из файла на Диске
   // Вкладки видны сразу — обе равноценны, доступны до загрузки данных
   document.getElementById('main-tabs').style.display='flex';
@@ -7217,12 +7512,12 @@ function toggleTheme(){
   const isLight=document.documentElement.getAttribute('data-theme')==='light';
   const newTheme=isLight?'dark':'light';
   document.documentElement.setAttribute('data-theme',newTheme==='dark'?'':newTheme);
-  localStorage.setItem(LS_THEME,newTheme);
+  LS.set(LS_THEME,newTheme);
   const tb=document.getElementById('theme-btn');
   if(tb){ tb.textContent=newTheme==='light'?'☾':'☀'; tb.title=newTheme==='light'?'Включить тёмную тему':'Включить светлую тему'; }
 }
 (()=>{
-  const saved=localStorage.getItem(LS_THEME);
+  const saved=LS.get(LS_THEME);
   // По умолчанию светлая тема (если пользователь ещё не выбирал). Тёмная — только если явно сохранена.
   const theme = saved || 'light';
   if(theme==='light'){
@@ -7247,8 +7542,8 @@ const SALES_COLORS={'Сырники 5.5':'#1D9E75','Овальные':'#534AB7',
 // Новые артикулы получают короткое имя из колонки «Товары» файла автоматически.
 // Выученные имена живут в localStorage и синхронизируются через облако (record.salesNames).
 let salesNamesX={};
-try{ salesNamesX=JSON.parse(localStorage.getItem('ozon_sales_names')||'{}'); }catch{ salesNamesX={}; }
-function saveSalesNamesX(){ localStorage.setItem('ozon_sales_names',JSON.stringify(salesNamesX)); }
+try{ salesNamesX=JSON.parse(LS.get('ozon_sales_names')||'{}'); }catch{ salesNamesX={}; }
+function saveSalesNamesX(){ LS.set('ozon_sales_names',JSON.stringify(salesNamesX)); }
 function salesName(art){ return SALES_NAMES[art]||salesNamesX[art]||art; }
 /* Продажи Ozon отдаёт по товарам, и дашборд зовёт товар коротким именем из колонки «Товары»
    — оно же становится ключом истории. Поэтому в списке стоит «Форма для пельмене…», а не
@@ -7285,7 +7580,7 @@ var dashView=null;
 function currentView(){ if(!dashView) dashView=lsGet('ozon_dash_view','plan'); return dashView; }
 function switchView(v){
   dashView=v;
-  localStorage.setItem('ozon_dash_view',JSON.stringify(v));
+  LS.set('ozon_dash_view',JSON.stringify(v));
   switchMainTab('supply');
   applyView();
   // Открыли отгрузку — подтянем статусы заявок, если они старше 10 минут
@@ -7592,7 +7887,7 @@ function handleSalesFile(file){
 function clearSalesHistory(){
   if(!confirm('Очистить всю накопленную историю продаж? Данные в облаке тоже обнулятся. Это действие необратимо.')) return;
   salesDaily=null; salesRaw=null; salesHidden=new Set(); salesCleared=true;
-  localStorage.removeItem(LS_SALESDAILY); // чистим и локальную копию
+  LS.del(LS_SALESDAILY); // чистим и локальную копию
   if(salesChartObj){ salesChartObj.destroy(); salesChartObj=null; }
   document.getElementById('sales-content').style.display='none';
   document.getElementById('sales-dropzone').style.display='';
@@ -7633,9 +7928,9 @@ function renderSalesToggles(){
   }).join('');
 }
 const LS_SALES_TOTAL='ozon_sales_total_line';
-function showTotalLine(){ return localStorage.getItem(LS_SALES_TOTAL)!=='0'; }
+function showTotalLine(){ return LS.get(LS_SALES_TOTAL)!=='0'; }
 function toggleTotalLine(){
-  try{ localStorage.setItem(LS_SALES_TOTAL,showTotalLine()?'0':'1'); }catch(e){}
+  try{ LS.set(LS_SALES_TOTAL,showTotalLine()?'0':'1'); }catch(e){}
   renderSalesToggles(); renderSalesChart();
 }
 function toggleSalesSeries(name){
