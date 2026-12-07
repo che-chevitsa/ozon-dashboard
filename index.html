@@ -476,7 +476,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   <header>
     <h1>supply.dashboard</h1>
     <span class="tag">ozon FBO/FBS</span>
-    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.226</span>
+    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.228</span>
     <span id="shop-wrap"></span>
     <div class="header-right" id="reset-wrap" style="display:none">
       <div class="period-tabs">
@@ -492,7 +492,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
     <div class="hmenu">
       <button class="theme-btn hmenu-btn" onclick="toggleHeaderMenu(event)" title="ещё">⋯</button>
       <div class="hmenu-pop" id="hmenu-pop">
-        <button onclick="togglePackRules();closeHeaderMenu()">⚙ Коробки и укладки</button>
+        <button onclick="togglePackRules();closeHeaderMenu()">📦 Коробки и укладки</button>
         <button onclick="openShops();closeHeaderMenu()" title="Второй кабинет Ozon: свои остатки, продажи и заявки при общем складе">🏪 Магазины<span id="shops-note" style="display:block;font-size:11px;color:var(--muted);margin-top:2px"></span></button>
         <button onclick="cloudStatusClick()" title="Проверить, что состояние сохраняется на Google Диск">☁ Синхронизация<span id="cloud-status" style="display:block;font-size:11px;color:var(--muted);margin-top:2px"></span></button>
         <div class="hmenu-foot"><span id="file-date"></span></div>
@@ -664,8 +664,24 @@ function activeShop(){ const id=activeShopId(); return getShops().find(s=>s.id==
 function shopName(id){ const s=getShops().find(x=>x.id===id); return s?s.name:id; }
 function manyShops(){ return getShops().length>1; }
 /** Имя ключа для магазина. Для первого — как было, для остальных — с суффиксом. */
+/* Задание упаковщику собрано по всем кабинетам сразу, а правка коробки должна лечь в тот,
+   откуда коробка. Временная подмена магазина — вместо того чтобы дублировать все функции
+   правки отправок в «тот же, но для чужого магазина». Пока подмена включена, в облако и в
+   локальную копию не пишем: rawData и продажи в памяти принадлежат ОТКРЫТОМУ магазину, и
+   чужая запись склеилась бы из двух разных кабинетов. */
+let shopOverride=null;
+function withShop(id,fn){
+  if(!id||id===activeShopId()) return fn();
+  let r;
+  shopOverride=id;
+  try{ r=fn(); } finally{ shopOverride=null; }
+  // внутри fn дашборд мог перерисоваться по чужому магазину — возвращаем свой вид.
+  // Браузер рисует только в конце задачи, поэтому чужой кадр на экран не попадает.
+  try{ renderAdjList(); renderBoxes(); redraw(); scheduleSave(); }catch(e){}
+  return r;
+}
 function shopKeyFor(k,id){ return (!id||id===MAIN_SHOP||!SHOP_KEYS.has(k))?k:k+'::'+id; }
-function shopKey(k){ return shopKeyFor(k,activeShopId()); }
+function shopKey(k){ return shopKeyFor(k,shopOverride||activeShopId()); }
 /* Единственная дверь в хранилище. Прямой localStorage остаётся только там, где нужен весь
    список ключей целиком: резервная копия и восстановление из неё — там имена уже полные. */
 const LS={
@@ -3213,13 +3229,9 @@ async function restoreBackup(input){
    галочки живут в глобальных переменных, которые собираются при запуске. Перерисовкой их
    пришлось бы пересобирать по одной и однажды забыть — а перезагрузка начинает с чистого
    листа и показывает ровно тот магазин, который выбран. */
-let shopsLinkFor=null;                  // открыт экран связи товаров этого магазина
-function openShops(){ shopsLinkFor=null; renderShops(); const d=document.getElementById('shops-dlg'); if(d&&!d.open) d.showModal(); }
+function openShops(){ renderShops(); const d=document.getElementById('shops-dlg'); if(d&&!d.open) d.showModal(); }
 function closeShops(){ const d=document.getElementById('shops-dlg'); if(d&&d.open) d.close(); }
-function renderShops(){
-  const el=document.getElementById('shops-body');
-  if(el) el.innerHTML=shopsLinkFor?shopsLinkHtml(shopsLinkFor):shopsHtml();
-}
+function renderShops(){ const el=document.getElementById('shops-body'); if(el) el.innerHTML=shopsHtml(); }
 function shopsHtml(){
   const act=activeShopId();
   const rows=getShops().map(s=>{
@@ -3233,12 +3245,11 @@ function shopsHtml(){
         <b style="font-size:13px">${escHtml(s.name)}</b>${on?' <span class="ny-cap">· сейчас открыт</span>':''}
         <span style="display:block;font-size:11px;color:var(--muted);margin-top:2px">${keys} · строк остатков ${rows2} · отправок ${adj}${s.id===MAIN_SHOP?'':' · товаров связано '+Object.keys(shopLinks(s.id)).length}</span>
       </span>
-      ${s.id===MAIN_SHOP?'':`<span class="shop-act" onclick="event.stopPropagation();openShopLinks('${escHtml(s.id)}')" title="Один товар в двух кабинетах заведён под разными артикулами — свяжи их, чтобы не вводить укладки второй раз">связать товары</span>`}
       <span class="shop-act" onclick="event.stopPropagation();renameShop('${escHtml(s.id)}')">переименовать</span>
       ${s.id===MAIN_SHOP?'':`<span class="shop-act" onclick="event.stopPropagation();removeShop('${escHtml(s.id)}')" title="Удалить магазин вместе с его остатками, продажами и отправками">отключить</span>`}
     </div>`;
   }).join('');
-  return `<div class="hint" style="margin-bottom:10px">Общее у магазинов: товары, укладки, транспортные коробки, упаковщики и заметки — склад и люди одни. Своё у каждого: ключ Ozon, остатки, продажи, отправки, заявки и сроки доставки. Если один товар заведён в кабинетах под разными артикулами — свяжи их, и настройки возьмутся от главного.</div>
+  return `<div class="hint" style="margin-bottom:10px">Общее у магазинов: товары, укладки, транспортные коробки, упаковщики и заметки — склад и люди одни. Своё у каждого: ключ Ozon, остатки, продажи, отправки, заявки и сроки доставки. Если один товар заведён в кабинетах под разными артикулами — свяжи их в «📦 Коробки и укладки → Товары магазинов», и настройки возьмутся от главного.</div>
     ${rows}
     <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
       <div class="ny-cap" style="margin-bottom:6px">Подключить ещё магазин</div>
@@ -3349,37 +3360,48 @@ function linkArt(shopId,own,canon){
     try{ const rd=LS.get(LS_RAWDATA); const a=rd?JSON.parse(rd):null; if(Array.isArray(a)) rawData=a; }catch(e){}
     redraw();
   }
+  // Список товаров изменился: пересобираем черновик конструктора, но только если в нём
+  // нечего терять — чужие несохранённые правки молча выбрасывать нельзя.
+  if(packDraft){
+    if(pdDirty()) packDraftMsg='⚠ товары связаны. На других вкладках остались несохранённые правки — нажми «Сохранить», список товаров обновится после этого';
+    else{ packDraft=makePackDraft(); packDraftBase=JSON.stringify(packDraft); packDraftMsg=''; }
+    rerenderPackCtor();
+  }
   renderShops();
 }
-function openShopLinks(id){ shopsLinkFor=id; renderShops(); }
-function closeShopLinks(){ shopsLinkFor=null; renderShops(); }
-function shopsLinkHtml(id){
-  const s=getShops().find(x=>x.id===id);
-  if(!s) return shopsHtml();
-  const list=shopArticles(id), targets=linkTargets(id);
-  const done=list.filter(x=>x.canon).length;
-  const rows=list.map((it,i)=>{
-    const sug=it.canon?'':linkSuggest(it,targets);
-    const opts=['<option value="">— отдельный товар —</option>']
-      .concat(targets.map(a=>`<option value="${escHtml(a)}"${it.canon===a?' selected':''}>${escHtml(artName(a))} · ${escHtml(a)}</option>`)).join('');
-    return `<div class="shop-row" style="cursor:default;align-items:flex-start">
-      <span style="flex:1 1 140px;min-width:0">
-        <b style="font-size:13px">${escHtml(it.name||it.article)}</b>
-        <span style="display:block;font-size:11px;color:var(--muted);margin-top:2px">${escHtml(it.article)}${it.canon?' → '+escHtml(artName(it.canon)):''}</span>
-      </span>
-      <span style="flex:0 1 260px;min-width:0;display:flex;flex-direction:column;gap:4px">
-        <select class="fld" style="width:100%" onchange="linkArtAt('${escHtml(id)}',${i},this.value)">${opts}</select>
-        ${sug?`<span class="shop-act" title="названия в кабинетах совпадают" onclick="linkArtAt('${escHtml(id)}',${i},'${escHtml(sug)}')">↔ похоже на «${escHtml(artName(sug))}» — связать</span>`:''}
-      </span>
+/** Вкладка конструктора: чей артикул какому товару равен. Правится там же, где укладки и
+    названия — это настройка товара, а не магазина. */
+function artLinkHtml(){
+  const head='font-size:11px;color:var(--muted);font-family:var(--font)';
+  const blocks=getShops().filter(s=>s.id!==MAIN_SHOP).map(s=>{
+    const list=shopArticles(s.id), targets=linkTargets(s.id);
+    const done=list.filter(x=>x.canon).length;
+    const rows=list.map((it,i)=>{
+      const sug=it.canon?'':linkSuggest(it,targets);
+      const opts=['<option value="">— отдельный товар —</option>']
+        .concat(targets.map(a=>`<option value="${escHtml(a)}"${it.canon===a?' selected':''}>${escHtml(artName(a))} · ${escHtml(a)}</option>`)).join('');
+      return `<div class="pk-ctor-row pk-ctor-link">
+        <span style="font-family:var(--font);font-size:12px;min-width:0;overflow:hidden">
+          <b>${escHtml(it.name||it.article)}</b>
+          <span style="display:block;font-size:11px;color:var(--muted);margin-top:1px;text-overflow:ellipsis;overflow:hidden">${escHtml(it.article)}</span>
+        </span>
+        <span style="min-width:0;display:flex;flex-direction:column;gap:4px">
+          <select class="fld" style="width:100%;min-width:0" onchange="linkArtAt('${escHtml(s.id)}',${i},this.value)">${opts}</select>
+          ${sug?`<span style="font-family:var(--font);font-size:11px;color:var(--accent);cursor:pointer" title="названия в кабинетах совпадают" onclick="linkArtAt('${escHtml(s.id)}',${i},'${escHtml(sug)}')">↔ похоже на «${escHtml(artName(sug))}» — связать</span>`:''}
+        </span>
+      </div>`;
+    }).join('');
+    return `<div style="margin-top:14px">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
+        <b style="font-size:13px">🏪 ${escHtml(s.name)}</b>
+        <span style="${head}">${list.length?'связано '+done+' из '+list.length:''}</span>
+      </div>
+      ${list.length?`<div class="pk-ctor-row pk-ctor-link" style="${head}"><span>товар в этом кабинете</span><span>тот же товар, что</span></div>${rows}`
+        :`<div style="font-size:12px;color:var(--muted);margin-top:6px">Дашборд ещё не видел товаров этого кабинета. Загрузи его остатки или обнови справочники Ozon на вкладке «Отгрузка».</div>`}
     </div>`;
   }).join('');
-  return `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:10px">
-      <b style="font-size:13px">Товары магазина «${escHtml(s.name)}»</b>
-      <span class="shop-act" onclick="closeShopLinks()">← к магазинам</span>
-    </div>
-    <div class="hint" style="margin-bottom:10px">Один и тот же товар в двух кабинетах заведён под разными артикулами. Свяжи их — и укладки, название, тип коробки и версии возьмутся от главного товара: второй раз заводить нечего. Остатки при этом не складываются: кабинеты разные, и планируется каждый сам по себе.</div>
-    ${list.length?rows:'<div class="hint">Дашборд ещё не видел товаров этого кабинета. Загрузи его остатки или обнови справочники Ozon на вкладке «Отгрузка» — и товары появятся здесь.</div>'}
-    <div class="hint" style="margin-top:10px">${list.length?`связано ${done} из ${list.length}`:''}</div>`;
+  return `<div style="font-size:12px;color:var(--muted);margin-bottom:6px;line-height:1.5">Один и тот же товар в кабинетах заведён под разными артикулами. Свяжи их — и укладки, название для упаковщика, код, тип коробки и версии возьмутся от главного товара: второй раз заводить нечего. Остатки при этом не складываются: кабинеты разные, и планируется каждый сам по себе. Связь применяется сразу, отдельно от «Сохранить» — правки на других вкладках лучше сохранить до неё.</div>
+    ${blocks}`;
 }
 function addShop(){
   const inp=document.getElementById('shop-new-name');
@@ -3423,6 +3445,8 @@ function removeShop(id){
     +'Вместе с ним удалятся его ключ Ozon, остатки ('+rows+' строк), продажи, отправки ('+adj+') и сроки доставки.'
     +nl+'Общее — товары, укладки, коробки, упаковщики — останется.'+nl+nl+'Отменить это нельзя.'))return;
   SHOP_KEYS.forEach(k=>{ try{ localStorage.removeItem(shopKeyFor(k,id)); }catch(e){} });
+  const links=getArtLinks();
+  if(links[id]){ delete links[id]; saveArtLinks(links); }
   saveShops(getShops().filter(x=>x.id!==id));
   if(activeShopId()===id||id===localStorage.getItem(LS_SHOP_ACTIVE)){ localStorage.setItem(LS_SHOP_ACTIVE,MAIN_SHOP); location.reload(); return; }
   renderShops(); renderShopChip();
@@ -3781,7 +3805,25 @@ function packOptionLabel(rules,key,opt){
 
 // Тестовый режим: задание строится из сгенерированных отправок (по одной на каждый вариант укладки
 // + комбинации и примеры ошибок). Реальные отправки, облако и списание коробок не затрагиваются.
-function getPackAdjs(){ return getAdjs(); }
+/* Задание упаковщику — одно на все кабинеты: смена в цеху одна, и упаковщику всё равно,
+   из какого магазина коробка. Каждая строка помнит свой кабинет (_shop) и свой номер в его
+   списке (_i) — по ним правка ложится туда, откуда коробка.
+   Товары, связанные между кабинетами, попадают в один блок: артикул у них уже общий. */
+function getPackAdjs(){
+  const act=activeShopId(), out=[];
+  getAdjs().forEach((a,i)=>out.push({...a,_shop:act,_i:i}));
+  if(manyShops()) getShops().forEach(s=>{
+    if(s.id===act)return;
+    let list=[];
+    try{ list=JSON.parse(LS.getOf(LS_ADJ,s.id)||'[]')||[]; }catch(e){}
+    (Array.isArray(list)?list:[]).forEach((a,i)=>{ if(a) out.push({...a,_shop:s.id,_i:i}); });
+  });
+  return out;
+}
+/** Строка задания по её номеру в объединённом списке. */
+function packAdjAt(i){ return getPackAdjs()[i]||null; }
+/** Выполнить правку в том кабинете, откуда коробка. */
+function packEdit(i,fn){ const r=packAdjAt(i); if(r) withShop(r._shop,()=>fn(r)); }
 
 // Собирает задание: по товару в целом, но каждую отправку (кластер) раскладываем отдельно —
 // у каждой поставки свои физические коробки.
@@ -4028,8 +4070,11 @@ function buildPackTask(){
   getPackAdjs().forEach((a,i)=>{
     if(a.sent===true||a.packed===true||a.later===true||adjHidden(a))return; // упакованное, отложенное и скрытое не пакуем
     const pk=packKeyOf(a);
-    const t=byArt[pk]||(byArt[pk]={key:pk,article:a.article,variant:a.variant||'',total:0,groups:{},unmatched:0,unknown:{},unknownIdx:{},loose:0,looseIdx:[]});
+    const t=byArt[pk]||(byArt[pk]={key:pk,article:a.article,variant:a.variant||'',total:0,groups:{},unmatched:0,unknown:{},unknownIdx:{},loose:0,looseIdx:[],shops:{}});
     t.total+=a.qty;
+    const sh=a._shop||activeShopId();
+    const st=t.shops[sh]||(t.shops[sh]={boxes:0,qty:0});
+    st.boxes+=1; st.qty+=a.qty;
     if(a.cluster===LEFTOVER_CLUSTER){ t.loose+=a.qty; t.looseIdx.push(i); return; }
     // Отправка фасуется, только если её количество ровно совпадает с одной строкой вместимости
     // (одна коробка). Иначе — не расфасована: «пока непонятно, в какую коробку». Удалённые коробки не используем.
@@ -4074,6 +4119,18 @@ function setPackNote(art,val){
   paintPackCanvases();
 }
 
+/* Чей это кабинет — только на экране. В картинке и тексте для упаковщика магазинов нет:
+   он пакует всё подряд, ему разница не нужна. А оператору нужна — по ней понятно, в каком
+   кабинете оформлять заявку на эти коробки. */
+function pkShopLine(it){
+  const act=activeShopId();
+  const other=Object.entries(it.shops||{}).filter(([id])=>id!==act);
+  if(!other.length) return '';
+  const mine=(it.shops||{})[act];
+  const part=([id,s])=>`${escHtml(shopName(id))} — ${s.boxes} ${pkPlural(s.boxes,'коробка','коробки','коробок')} · ${s.qty} шт`;
+  const list=(mine?[[act,mine]]:[]).concat(other).map(part).join('   ·   ');
+  return `<div class="pk-shops" title="В картинке и тексте для упаковщика этой строки нет — она только здесь, чтобы знать, в каком кабинете оформлять заявку">🏪 ${list}</div>`;
+}
 function packTaskText(task){
   const notes=getPackNotes();
   const d=new Date();
@@ -4303,9 +4360,7 @@ function pkDate(d){ return `${String(d.getDate()).padStart(2,'0')}.${String(d.ge
 function pkUnits(task){ return task.items.reduce((s,i)=>s+i.total,0); }
 function packSubtitle(task,d){
   const units=pkUnits(task), boxes=Object.values(task.boxTotals).reduce((s,c)=>s+c,0);
-  // Магазин — первым: задание уходит в цех картинкой, и по ней же оформляют заявку.
-  const shop=manyShops()?activeShop().name+' · ':'';
-  return `${shop}${pkDate(d)} · ${units} ${pkPlural(units,'коробочка','коробочки','коробочек')} → ${boxes} ${pkPlural(boxes,'коробка','коробки','коробок')}`;
+  return `${pkDate(d)} · ${units} ${pkPlural(units,'коробочка','коробочки','коробочек')} → ${boxes} ${pkPlural(boxes,'коробка','коробки','коробок')}`;
 }
 function packTotalsLine(task){ return Object.entries(task.boxTotals).map(([b,c])=>`${TBOX[b].name} × ${c}`).join('   ·   '); }
 
@@ -4350,30 +4405,31 @@ function pkBoxClick(e,cv){
 function pkBoxClose(){ pkBoxEdit=null; renderPackTask(); }
 function pkEdSave(i,btn){
   const inp=btn.closest('.pk-ed-row').querySelector('input');
-  setAdjQty(i,inp.value);
+  packEdit(i,r=>setAdjQty(r._i,inp.value));
 }
 function pkEdKey(e,i,inp){
-  if(e.key==='Enter'){ e.preventDefault(); setAdjQty(i,inp.value); }
+  if(e.key==='Enter'){ e.preventDefault(); packEdit(i,r=>setAdjQty(r._i,inp.value)); }
   else if(e.key==='Escape'){ e.preventDefault(); pkBoxClose(); }
 }
 function pkEdDel(i){
-  const a=getAdjs()[i]; if(!a)return;
-  const where=a.cluster===LEFTOVER_CLUSTER?'остатки':a.cluster;
+  const a=packAdjAt(i); if(!a)return;
+  const where=(a.cluster===LEFTOVER_CLUSTER?'остатки':a.cluster)
+    +(a._shop===activeShopId()?'':' (магазин «'+shopName(a._shop)+'»)');
   if(!confirm('Убрать коробку: '+packKeyName(packKeyOf(a))+' '+a.qty+' шт → '+where+'?\n\nУпаковка вернётся в остаток.'))return;
   pkBoxEdit=null;
-  removeAdjustment(i);   // вернёт коробочки в остаток и перерисует всё
+  packEdit(i,r=>removeAdjustment(r._i));   // вернёт коробочки в остаток и перерисует всё
 }
 function pkBoxEditHtml(it){
   if(!pkBoxEdit||pkBoxEdit.art!==it.key)return '';
   const g=it.groupList[pkBoxEdit.gi]; if(!g)return '';
-  const adjs=getAdjs();
+  const adjs=getPackAdjs(), act=activeShopId();
   const title=g.loose?'Остатки · без большой коробки'
     :g.unknown?g.qty+' шт · пока без коробки'
     :(TBOX[g.box]?TBOX[g.box].name:'коробка')+' · '+g.qty+' шт';
   const rows=(g.idx||[]).map(i=>{
     const a=adjs[i]; if(!a)return '';
     return `<div class="pk-ed-row">
-      <span class="pk-ed-where">${escHtml(a.cluster===LEFTOVER_CLUSTER?'на полку':a.cluster)}</span>
+      <span class="pk-ed-where">${escHtml(a.cluster===LEFTOVER_CLUSTER?'на полку':a.cluster)}${a._shop!==act?`<span class="pk-shop" title="коробка из другого кабинета — правка уйдёт туда же">${escHtml(shopName(a._shop))}</span>`:''}</span>
       <input type="number" min="1" value="${a.qty}" onkeydown="pkEdKey(event,${i},this)">
       <span class="pk-ed-unit">шт</span>
       <button class="pk-ed-btn" title="сохранить количество" onclick="pkEdSave(${i},this)">✓</button>
@@ -4518,8 +4574,9 @@ function makePackDraft(){
 }
 // Конструктор живёт в отдельном окне: на странице он занимал половину экрана.
 let ctorTab='boxes';
+let packDraftBase='';
 function togglePackRules(tab){
-  packDraft=makePackDraft(); packDraftMsg=''; ctorTab=tab||'boxes';
+  packDraft=makePackDraft(); packDraftBase=JSON.stringify(packDraft); packDraftMsg=''; ctorTab=tab||'boxes';
   rerenderPackCtor();
   const dlg=document.getElementById('pack-ctor-dlg');
   if(dlg&&!dlg.open) dlg.showModal();
@@ -4530,6 +4587,8 @@ function closePackCtor(){
   packDraft=null;
 }
 function setCtorTab(t){ ctorTab=t; rerenderPackCtor(); }
+/** Черновик трогать нельзя, пока в нём есть несохранённое: связь правится отдельно от него. */
+function pdDirty(){ return !!packDraft&&JSON.stringify(packDraft)!==packDraftBase; }
 function rerenderPackCtor(){ const el=document.getElementById('pack-ctor-body'); if(el) el.innerHTML=packRulesHtml(); }
 function pdSet(kind,i,field,val){ // правка поля без перерисовки
   const row=packDraft[kind][i]; if(!row)return;
@@ -4683,12 +4742,13 @@ function pdSave(){
   (d.labels||[]).forEach(l=>{ const c=String(l.code||'').trim(); if(c&&c!==(DEFAULT_SHEET_CODES[l.article]||'')) codes[l.article]=c; });
   (d.custom||[]).forEach(l=>{ const c=String(l.code||'').trim(); if(c) codes[l.article]=c; });
   LS.set(LS_SHEET_CODES,JSON.stringify(codes));
-  packDraft=makePackDraft(); packDraftMsg='✓ сохранено';
+  packDraft=makePackDraft(); packDraftBase=JSON.stringify(packDraft); packDraftMsg='✓ сохранено';
   rerenderPackCtor();
   redraw();
 }
 
 function packRulesHtml(){
+  if(ctorTab==='link'&&!manyShops()) ctorTab='boxes';
   if(!packDraft) packDraft=makePackDraft();
   const d=packDraft;
   const del='background:var(--bg3);border:1px solid var(--border);border-radius:6px;color:var(--muted);cursor:pointer;font-size:14px;padding:4px 0;width:100%';
@@ -4741,13 +4801,14 @@ function packRulesHtml(){
       .pk-ctor-rule{grid-template-columns:minmax(120px,2fr) minmax(100px,1.2fr) minmax(120px,2fr) 72px 36px}
       .pk-ctor-label{grid-template-columns:minmax(120px,1fr) minmax(160px,2fr) 120px}
       .pk-ctor-own{grid-template-columns:minmax(140px,2fr) minmax(100px,1fr) 36px}
+      .pk-ctor-link{grid-template-columns:minmax(140px,1.3fr) minmax(170px,1fr);align-items:start}
       .pk-ctor-var{grid-template-columns:minmax(110px,1.6fr) 112px minmax(80px,1fr) minmax(80px,1fr) minmax(100px,1.2fr) 36px}
       @media(max-width:640px){.pk-ctor-var{grid-template-columns:1fr 1fr 36px}.pk-ctor-var>:first-child{grid-column:1/-1}}
       @media(max-width:640px){.pk-ctor-box{grid-template-columns:1fr 1fr 1fr 36px}.pk-ctor-box>:first-child,.pk-ctor-box>select{grid-column:1/-1}
         .pk-ctor-rule{grid-template-columns:1fr 1fr 36px}.pk-ctor-rule>input:nth-of-type(1){grid-column:1/3}}
     </style>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">
-      ${tab('boxes','Коробки')}${tab('rules','Варианты укладки')}${tab('names','Названия и коды')}${tab('vars','Версии товара')}${tab('own','Свои товары')}
+      ${tab('boxes','Коробки')}${tab('rules','Варианты укладки')}${tab('names','Названия и коды')}${tab('vars','Версии товара')}${tab('own','Свои товары')}${manyShops()?tab('link','Товары магазинов'):''}
     </div>
     ${ctorTab==='boxes'?`
       <div style="font-size:12px;color:var(--muted);margin-bottom:6px;line-height:1.5">Размеры нужны только для пропорций иконок в задании. Удалить коробку можно, если ею никто не пакует.</div>
@@ -4775,6 +4836,7 @@ function packRulesHtml(){
       <div class="pk-ctor-row pk-ctor-own" style="${head}"><span>название</span><span>код в таблице</span><span></span></div>
       ${customRows||`<div style="font-size:12px;color:var(--muted);margin-top:6px">своих товаров нет</div>`}
       <button class="btn" style="margin-top:8px" onclick="pdAddCustom()">＋ товар</button>`:''}
+    ${ctorTab==='link'&&manyShops()?artLinkHtml():''}
     ${ctorTab==='rules'?`
       <div style="font-size:12px;color:var(--muted);margin-bottom:6px;line-height:1.5">Сколько штук товара кладём в коробку. Раскладка идёт только по этим вариантам: количество отправки должно точно совпасть со строкой. Самый большой вариант для пары «товар + коробка» считается полной коробкой.</div>
       <div class="pk-ctor-row pk-ctor-rule" style="${head}"><span>товар</span><span>коробка</span><span>название укладки</span><span>штук</span><span></span></div>
@@ -4804,6 +4866,8 @@ const PACK_SHEET_CSS=`<style>
 .pk-grip{margin-left:8px;color:#b8bcc8;font-size:20px;line-height:1;user-select:none}
 .pk-sec:hover .pk-grip{color:#6b6e80}
 .pk-note{display:block;width:100%;min-height:1em;word-break:break-word;white-space:pre-wrap;margin:10px 0 2px;border:0;border-left:4px solid #f2b705;border-radius:8px;background:#fff4c2;color:#2b2100;font:500 20px/1.4 "Golos Text","Segoe UI",Arial,sans-serif;padding:9px 14px;cursor:text}
+#pack-sheet .pk-shops{font:500 15px/1.35 "Golos Text","Segoe UI",Arial,sans-serif;color:#6b6e80;margin:10px 0 0;padding:6px 11px;border:1px dashed #d7dae2;border-radius:8px;background:#fafbfd}
+.pk-shop{display:inline-block;margin-left:7px;padding:1px 7px;border-radius:999px;background:var(--bg3);border:1px solid var(--border);color:var(--accent);font-size:10px;vertical-align:middle}
 .pk-note:empty{background:transparent;border-left-color:transparent;padding:4px 14px;font-size:16px}
 .pk-note:empty:hover,.pk-note:focus{background:#fff9dd;border-left-color:#f2b705}
 .pk-note:focus{outline:none;box-shadow:0 0 0 2px #f2b70566}
@@ -4840,6 +4904,7 @@ function packTaskHtml(){
     const secs=task.items.map((it,n)=>`<div class="pk-sec" data-art="${escHtml(it.key)}" title="перетащи, чтобы поменять порядок">
         <div class="pk-sec-head"><span class="pk-num">${n+1}</span><span class="pk-name">${escHtml(packName(it.article))}${hasVariants(it.article)?`<span class="pk-ver${it.variant?'':' base'}">${escHtml(variantName(it.article,it.variant))}</span>`:''}</span><span class="pk-qty">${it.total} шт</span>
           <span class="pk-grip">⠿</span></div>
+        ${pkShopLine(it)}
         <div class="pk-note" contenteditable="true" spellcheck="false" data-art="${escHtml(it.key)}" oninput="pkNoteInput(this)" onblur="clearTimeout(pkNoteTimer);pkNoteSave(this)" onpaste="pkNotePaste(event)" onkeydown="pkNoteKey(event,this)">${escHtml(notes[it.key]||'')}</div>
         ${it.groupList.length?`<canvas class="pk-sec-boxes" data-art="${escHtml(it.key)}" title="нажми на коробку, чтобы поправить количество или убрать её" onclick="pkBoxClick(event,this)"></canvas>`:''}
         ${pkBoxEditHtml(it)}
@@ -4868,10 +4933,7 @@ function packTaskHtml(){
         <div class="pk-secs">${secs}</div>
       </div>`;
   }
-  return `<div class="section-label" style="margin-top:2rem;display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap">
-      <span>📦 Упаковка</span>
-      <span style="display:flex;gap:16px;text-transform:none;letter-spacing:0;font-size:11px;font-family:var(--font)">
-        <span style="color:var(--accent);cursor:pointer" onclick="togglePackRules()">⚙ коробки и укладки</span></span></div>
+  return `<div class="section-label" style="margin-top:2rem">📦 Упаковка</div>
     <div class="block" style="padding:0.75rem 1.25rem;margin-top:0">${body}</div>`;
 }
 
@@ -4909,6 +4971,7 @@ const LS_ADJ='ozon_adjustments',LS_PREV='ozon_prev_transit',LS_LOG='ozon_load_lo
 // до успешной отправки в облако данные пропадали. Теперь пишем их в localStorage сразу.
 const LS_RAWDATA='ozon_rawdata', LS_SALESDAILY='ozon_salesdaily', LS_PERIOD='ozon_period';
 function persistLocal(){
+  if(shopOverride) return;   // память принадлежит открытому магазину — чужому её писать нельзя
   try{
     if(rawData) LS.set(LS_RAWDATA,JSON.stringify(rawData));
     if(salesDaily) LS.set(LS_SALESDAILY,JSON.stringify(compactSalesDaily(salesDaily)));
@@ -5091,6 +5154,7 @@ function cloudPickShop(rec){
 }
 async function saveToCloud(){
   if(!getSheetCfg())return; // синхронизация не настроена — работаем только локально
+  if(shopOverride)return;   // правим чужой магазин: запись соберётся из двух кабинетов сразу
   try{
     // Сначала подтягиваем текущее состояние, чтобы не затереть данные другой вкладки
     let existing={};
@@ -5830,7 +5894,9 @@ function setAdjQty(idx,qty){
   // правили из превью — держим открытой ту ячейку, куда коробка переехала после правки
   if(pkBoxEdit&&pkBoxEdit.art===packKeyOf(a)){
     const it=buildPackTask().items.find(x=>x.key===packKeyOf(a));
-    const gi=it?it.groupList.findIndex(g=>(g.idx||[]).includes(idx)):-1;
+    const who=shopOverride||activeShopId();
+    const mi=getPackAdjs().findIndex(x=>x._shop===who&&x._i===idx);   // номер в объединённом списке
+    const gi=it?it.groupList.findIndex(g=>(g.idx||[]).includes(mi)):-1;
     pkBoxEdit=gi>=0?{art:packKeyOf(a),gi}:null;
   }
   renderAdjList(); renderBoxes(); redraw();
