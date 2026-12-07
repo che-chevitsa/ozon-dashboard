@@ -160,6 +160,10 @@ h1{font-family:var(--mono);font-size:18px;font-weight:600;letter-spacing:-0.02em
 @media(max-width:640px){.ap-row{grid-template-columns:1fr 1fr 30px}.ap-row>:nth-child(3){grid-column:1/3}.ap-days{text-align:left}}
 .ny-fold:hover{text-decoration:underline;}
 .ny-cfg{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px;font-family:var(--font);font-size:11px;color:var(--muted);}
+/* Сколько из общей новогодней цифры чьё */
+.ny-shops{display:flex;gap:16px;flex-wrap:wrap;align-items:center;margin-top:8px;
+  font-family:var(--font);font-size:11px;color:var(--muted);}
+.ny-shops b{color:var(--text);font-weight:500;}
 .ny-cfg input{font-family:var(--font);font-size:12px;background:var(--bg3);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:3px 6px;}
 .main-tabs{display:flex;gap:6px;margin-bottom:1rem;border-bottom:1px solid var(--border);padding-bottom:0;}
 .main-tab{font-family:var(--font);font-size:13px;color:var(--muted);background:none;border:none;border-bottom:2px solid transparent;padding:10px 18px;cursor:pointer;margin-bottom:-1px;}
@@ -479,7 +483,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   <header>
     <h1>supply.dashboard</h1>
     <span class="tag">ozon FBO/FBS</span>
-    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.229</span>
+    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.230</span>
     <span id="shop-wrap"></span>
     <div class="header-right" id="reset-wrap" style="display:none">
       <div class="period-tabs">
@@ -5493,7 +5497,13 @@ function autoPlanTargetUnits(){
   const v=Number(lsGet('ozon_autoplan_units',0));
   if(v>0) return v;
   if(!rawData||!rawData.length) return 500;
-  if(nyOn()){ const n=nyNeed(); if(n.perDay>0) return n.perDay; }
+  if(nyOn()){
+    // Новогодняя цель общая на все кабинеты, а план на день собирается по открытому —
+    // берём его долю, иначе в один магазин уедет норма двух.
+    const n=nyNeed(), mine=(n.shops||[]).find(s=>s.id===activeShopId());
+    const v2=mine?mine.perDay:n.perDay;
+    if(v2>0) return v2;
+  }
   const src=applyPace(rawData);
   const daily=src.filter(r=>r.sales>0&&r.cluster!==LEFTOVER_CLUSTER&&priorityFilters.articles.has(r.article))
     .reduce((s,r)=>s+r.sales,0);
@@ -5662,6 +5672,14 @@ function autoPlanApply(){
   closeAutoPlan();
   renderAdjList(); redraw();
 }
+/* Цифры новогоднего блока сложены по всем кабинетам. Строка под карточками говорит,
+   сколько из них чьё: пакуем вместе, а заявку в Ozon оформлять в своём кабинете. */
+function nyShopsLine(n){
+  if(!manyShops())return '';
+  const parts=(n.shops||[]).filter(s=>s.qty>0);
+  if(parts.length<2)return '';
+  return `<div class="ny-shops" title="Цифры выше — по всем кабинетам сразу: упаковка общая. Здесь видно, сколько из них чьё — заявку на поставку оформлять в своём кабинете.">🏪 ${parts.map(s=>`<span><b>${escHtml(s.name)}</b> ${s.qty.toLocaleString('ru')} шт · ${s.perDay.toLocaleString('ru')} шт/день</span>`).join('')}</div>`;
+}
 function nyBlockHtml(){
   if(!nyOn()||!rawData||!rawData.length) return '';
   const n=nyNeed();
@@ -5689,6 +5707,7 @@ function nyBlockHtml(){
       <div class="ny-card" title="Во сколько раз в день надо отгружать больше, чем продаётся. 1.0 — просто довозить проданное, всё сверх идёт в запас на каникулы."><span class="ny-cap">темп</span><b>${n.ratio?'×'+n.ratio:'—'}</b>
         <span class="ny-cap">расход ${Math.round(n.dailySales)} шт/день${(()=>{const p=salesPace();return p?' · по '+p.days+' дням':' · средняя Ozon за 28 дн';})()}</span></div>
     </div>
+    ${nyShopsLine(n)}
 
     <div class="ny-cfg">
       <label>последняя отгрузка <input type="date" value="${escHtml(n.cfg.lastShip)}" onchange="setNyCfg('lastShip',this.value)"></label>
@@ -5702,6 +5721,7 @@ function nyBlockHtml(){
     <div class="ny-note">Арифметика: на горизонт нужно <b>${n.coverQty.toLocaleString('ru')} шт</b>; уже есть ${n.haveStock.toLocaleString('ru')} на складах${n.haveTransit?' + '+n.haveTransit.toLocaleString('ru')+' в пути у Ozon':''}${n.haveOurs?' + '+n.haveOurs.toLocaleString('ru')+' свои отгруженные':''}; к отгрузке остаётся <b>${n.qty.toLocaleString('ru')} шт</b>. Простое вычитание даст меньше: в кластерах, где товара с избытком, лишнее не идёт в зачёт другим — излишек в одном кластере не закрывает нехватку в другом.</div>
     <div class="ny-note">100% в кольцах покрытия — это и есть цель: столько, чтобы хватило до ${dm(n.res)}, плюс дорога первой январской поставки и запас ${n.buffer} ${pkPlural(n.buffer,'день','дня','дней')}. Горизонт тает каждый день: сегодня это ${n.period} дн продаж плюс дорога, а к ${dm(n.last)} останется ${Math.max(1,n.period-n.daysLeft)} + дорога ≈ <b>${Math.max(1,n.period-n.daysLeft+n.avgLead)} ${pkPlural(Math.max(1,n.period-n.daysLeft+n.avgLead),'день','дня','дней')} запаса</b> — столько и должно лежать на складах в день последней отгрузки (дорога в среднем ${n.avgLead} дн, по кластерам своя).</div>
     <div class="ny-note">Как запас тает: ${dm(n.last)} — ${Math.max(1,n.period-n.daysLeft+n.avgLead)} ${pkPlural(Math.max(1,n.period-n.daysLeft+n.avgLead),'день','дня','дней')} продаж на складах; ${dm(n.res)} (выход с каникул) — ${Math.max(0,n.buffer+n.avgLead)} ${pkPlural(Math.max(0,n.buffer+n.avgLead),'день','дня','дней')}; в день, когда первая январская поставка доедет, — ровно запас, ${n.buffer} ${pkPlural(n.buffer,'день','дня','дней')}. Это низшая точка: в ноль склады не уходят. Хочешь подстраховаться — подними «запас в низшей точке»: каждый лишний день стоит ещё ${Math.round(n.dailySales).toLocaleString('ru')} шт к декабрьской отгрузке, это +${Math.round(n.dailySales/Math.max(1,n.daysLeft))} шт к дневному темпу.</div>
+    ${!manyShops()?'':`<div class="ny-note">Кабинетов несколько: «отгрузить» и «в день» сложены по всем — до каникул пакуем и отгружаем всё вместе, задание упаковщику тоже одно. У каждого кабинета свои остатки, свои сроки доставки и свой темп продаж (если в него загружены продажи по дням). А коэффициенты каникул и предновогодних дней общие — они из истории открытого кабинета («${escHtml(activeShop().name)}»): сезонность у одного и того же товара одна. Заявки на поставку оформляются в каждом кабинете отдельно, поэтому под карточками есть разбивка.</div>`}
     <div class="ny-note">${nowSrc}</div>
     <div class="ny-note">Считаю так: до ${dm(n.res)} склады живут только тем, что уедет до ${dm(n.last)}. Это ${n.plain} обычных ${pkPlural(n.plain,'день','дня','дней')}, ${n.pre} предновогодних ×${n.kPre} и ${n.hol} ${pkPlural(n.hol,'день','дня','дней')} каникул ×${n.kHol}, плюс запас ${n.buffer} ${pkPlural(n.buffer,'день','дня','дней')} в низшей точке — чтобы склад не опустел, пока первая январская поставка едет (её дорогу дашборд добавляет по каждому кластеру свою). ${src}.</div>
 `}
@@ -7055,35 +7075,64 @@ function nyPlan(){
   const daysLeft=Math.max(0,Math.round((last-today)/DAY));
   return {cfg,auto,now,kHol,kPre,kNow,plain,pre,hol,buffer,period,daysLeft,last,res,today};
 }
-/** Что и сколько отгрузить к каникулам: по строкам доступности, с учётом дороги в каждый кластер. */
+/* Строки кабинета так, как их видит его собственный дашборд: с запланированными отправками
+   и с поправкой на темп продаж. У открытого магазина они уже в памяти, у остальных — в
+   хранилище. Темп считаем по продажам ТОГО кабинета: иначе общая цифра плясала бы от того,
+   какой магазин сейчас открыт. */
+function nyRowsOf(id){
+  if(id===activeShopId()) return applyPace(countPlanned()?applyAdjustments(rawData||[]):(rawData||[]));
+  return inShop(id,()=>{
+    let rows=[]; try{ const v=JSON.parse(LS.get(LS_RAWDATA)||'[]'); if(Array.isArray(v)) rows=v; }catch(e){}
+    if(countPlanned()) rows=applyAdjustments(rows);
+    const keep=salesDaily;
+    try{
+      let sd=null;
+      try{ const v=JSON.parse(LS.get(LS_SALESDAILY)||'null'); if(v&&Object.keys(v).length) sd=expandSalesDaily(v); }catch(e){}
+      salesDaily=sd;                       // нет своей истории продаж — поправки темпа просто не будет
+      return applyPace(rows);
+    } finally { salesDaily=keep; }
+  });
+}
+/** Что и сколько отгрузить к каникулам: по строкам доступности, с учётом дороги в каждый кластер.
+ *  Считаем по всем кабинетам сразу — упаковка и отгрузка до каникул общие. Разбивка по
+ *  магазинам лежит в shops: заявки-то оформляются в каждом отдельно. */
 function nyNeed(){
   const p=nyPlan();
-  // те же строки, что видит таблица: с поправкой на текущий темп, иначе план разойдётся с ней
-  const rows=applyPace(countPlanned()?applyAdjustments(rawData||[]):(rawData||[]));
   const byArt={}; let qty=0, boxes=0, dailySales=0, clusters=new Set();
   let coverQty=0, haveStock=0, haveTransit=0, haveOurs=0, leadW=0;
-  rows.forEach(r=>{
-    if(!r.sales||r.cluster===LEFTOVER_CLUSTER)return;
-    dailySales+=r.sales;
-    const lead=(leadDays(r.cluster)||{}).days||LEAD_DEFAULT;
-    leadW+=lead*r.sales;
-    coverQty+=r.sales*(p.period+lead);
-    haveStock+=r.fbo; haveTransit+=(r.ozonTransit!==undefined?r.ozonTransit:r.transit)+(r.requested||0);
-    haveOurs+=r.ours||0;
-    const need=Math.max(0,Math.round(r.sales*(p.period+lead)-r.total));
-    if(!need)return;
-    // Коробки считаем по самой большой укладке товара — так их обычно и возят.
-    const opts=packOptionsOf(r.article).map(o=>o.qty).filter(q=>q>0);
-    const big=opts.length?Math.max(...opts):0;
-    const b=big?Math.ceil(need/big):0;
-    qty+=need; boxes+=b; clusters.add(r.cluster);
-    const a=byArt[r.article]||(byArt[r.article]={article:r.article,qty:0,boxes:0,clusters:0});
-    a.qty+=need; a.boxes+=b; a.clusters++;
+  const shops=[];
+  getShops().forEach(s=>{
+    const rows=nyRowsOf(s.id);
+    const part={id:s.id,name:s.name,qty:0,boxes:0,clusters:0,dailySales:0};
+    // Внутри кабинета: сроки доставки и укладки читаются по его собственным настройкам.
+    inShop(s.id,()=>rows.forEach(r=>{
+      if(!r.sales||r.cluster===LEFTOVER_CLUSTER)return;
+      dailySales+=r.sales; part.dailySales+=r.sales;
+      const lead=(leadDays(r.cluster)||{}).days||LEAD_DEFAULT;
+      leadW+=lead*r.sales;
+      coverQty+=r.sales*(p.period+lead);
+      haveStock+=r.fbo; haveTransit+=(r.ozonTransit!==undefined?r.ozonTransit:r.transit)+(r.requested||0);
+      haveOurs+=r.ours||0;
+      const need=Math.max(0,Math.round(r.sales*(p.period+lead)-r.total));
+      if(!need)return;
+      // Коробки считаем по самой большой укладке товара — так их обычно и возят.
+      const opts=packOptionsOf(r.article).map(o=>o.qty).filter(q=>q>0);
+      const big=opts.length?Math.max(...opts):0;
+      const b=big?Math.ceil(need/big):0;
+      qty+=need; boxes+=b;
+      // Один и тот же кластер в двух кабинетах — две разные поставки, считаем отдельно.
+      clusters.add(s.id+'|'+r.cluster);
+      part.qty+=need; part.boxes+=b; part.clusters++;
+      const a=byArt[r.article]||(byArt[r.article]={article:r.article,qty:0,boxes:0,clusters:0});
+      a.qty+=need; a.boxes+=b; a.clusters++;
+    }));
+    shops.push(part);
   });
   const list=Object.values(byArt).sort((x,y)=>y.qty-x.qty);
   const days=Math.max(1,p.daysLeft);
   const avgLead=dailySales>0?Math.round(leadW/dailySales):LEAD_DEFAULT;
-  return {...p,qty,boxes,list,clusters:clusters.size,dailySales,avgLead,
+  shops.forEach(s=>{ s.perDay=Math.round(s.qty/days); });
+  return {...p,qty,boxes,list,shops,clusters:clusters.size,dailySales,avgLead,
     coverQty:Math.round(coverQty),haveStock:Math.round(haveStock),haveTransit:Math.round(haveTransit),haveOurs:Math.round(haveOurs),
     perDay:Math.round(qty/days),perDayBoxes:Math.round(boxes/days*10)/10,
     ratio:dailySales>0?Math.round(qty/days/dailySales*10)/10:0};
