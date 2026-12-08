@@ -495,7 +495,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   <header>
     <h1>supply.dashboard</h1>
     <span class="tag">ozon FBO/FBS</span>
-    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.231</span>
+    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.232</span>
     <span id="shop-wrap"></span>
     <div class="header-right" id="reset-wrap" style="display:none">
       <div class="period-tabs">
@@ -511,9 +511,8 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
     <div class="hmenu">
       <button class="theme-btn hmenu-btn" onclick="toggleHeaderMenu(event)" title="ещё">⋯</button>
       <div class="hmenu-pop" id="hmenu-pop">
+        <button onclick="switchMainTab('settings');closeHeaderMenu()" title="Ключи, таблица, копии, коробки и сроки — всё в одном месте">⚙ Настройки</button>
         <button onclick="togglePackRules();closeHeaderMenu()">📦 Коробки и укладки</button>
-        <button onclick="openShops();closeHeaderMenu()" title="Второй кабинет Ozon: свои остатки, продажи и заявки при общем складе">🏪 Магазины<span id="shops-note" style="display:block;font-size:11px;color:var(--muted);margin-top:2px"></span></button>
-        <button onclick="cloudStatusClick()" title="Проверить, что состояние сохраняется на Google Диск">☁ Синхронизация<span id="cloud-status" style="display:block;font-size:11px;color:var(--muted);margin-top:2px"></span></button>
         <div class="hmenu-foot"><span id="file-date"></span></div>
       </div>
     </div>
@@ -547,6 +546,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
     <button class="main-tab" id="mtab-pack" onclick="switchView('pack')">Упаковка</button>
     <button class="main-tab" id="mtab-ship" onclick="switchView('ship')">Отгрузка</button>
     <button class="main-tab" id="mtab-sales" onclick="switchMainTab('sales')">Продажи</button>
+    <button class="main-tab" id="mtab-settings" onclick="switchMainTab('settings')">⚙ Настройки</button>
   </div>
 
 
@@ -596,6 +596,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
 
   <div id="dashboard" style="display:none"></div>
 
+  <div id="settings-section" style="display:none;margin-top:1rem"></div>
   <div id="sales-section" style="display:none;margin-top:1rem">
     <input type="file" id="salesFileInput" accept=".csv,.xlsx" style="display:none">
     <div class="upload-zone" id="sales-dropzone" style="margin-bottom:1rem;cursor:pointer" onclick="document.getElementById('salesFileInput').click()">
@@ -3146,7 +3147,7 @@ function backupWarnHtml(){
     <span><b>Данные живут только в этом браузере</b> · ${when}. Если Chrome почистит хранилище, пропадёт всё: отправки, укладки, ключи.</span>
     <span style="margin-left:auto;display:flex;gap:8px">
       <button class="btn" onclick="downloadBackup()">скачать копию</button>
-      <button class="btn accent" onclick="switchView('ship')">настроить синхронизацию</button>
+      <button class="btn accent" onclick="switchMainTab('settings')">настроить синхронизацию</button>
     </span></div>`;
 }
 /* Файлов, из которых можно подняться, два: резервная копия (слепок localStorage) и файл
@@ -3537,41 +3538,90 @@ function storageBlockHtml(){
     <div style="font-size:11px;color:var(--muted);margin-top:8px;line-height:1.5">В копии лежит и ключ Ozon — храни файл как пароль.</div>
   </div>`;
 }
+/* Ключ и справочники Ozon. Живут в настройках, а не на отгрузке: подключаешь раз в три месяца,
+   а заявки оформляешь каждый день — рядом с кнопкой «создать заявку» им делать нечего. */
+function ozonKeysSettingsHtml(){
+  const keys=getOzonKeys(), cache=getOzonCache();
+  if(!keys) return `<div style="font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:10px">
+      Ключи берутся в личном кабинете Ozon: Настройки → Seller API → Сгенерировать ключ. Роль ключа определяет,
+      какие методы ему доступны; срок действия — 3 месяца, потом ключ нужно перевыпустить.
+      Ключ сохраняется только в этом браузере и не уходит в облачную синхронизацию. На другом устройстве введи его заново.
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <input id="ozon-client-id" placeholder="Client-Id" class="fld" style="width:140px">
+      <input id="ozon-api-key" type="password" placeholder="Api-Key" class="fld" style="width:320px">
+      <button class="btn green" onclick="saveOzonKeys()">подключить</button>
+    </div>
+    <div id="ozon-status" style="font-family:var(--font);font-size:12px;color:var(--muted);margin-top:8px"></div>`;
+  const clusters=cache.clusters||[], skus=cache.skus||{};
+  const dashClusters=rawData?[...new Set(rawData.map(r=>r.cluster))].sort():[];
+  const clusterRows=dashClusters.map(c=>{
+    const m=clusters.find(x=>ozonNorm(x.name)===ozonNorm(c));
+    return `<div style="font-family:var(--font);font-size:12px;padding:3px 0;border-bottom:1px solid var(--border)">
+      ${escHtml(c)} <span style="color:${m?'var(--green)':'var(--amber)'}">${m?'→ id '+m.id+' · складов: '+m.warehouses.length:'→ не найден у Ozon'}</span></div>`;
+  }).join('');
+  const skuRows=ALL_ARTICLES.map(a=>{
+    const s=skus[a];
+    return `<div style="font-family:var(--font);font-size:12px;padding:3px 0;border-bottom:1px solid var(--border)">
+      ${escHtml(artName(a))} <span style="color:var(--muted)">${escHtml(a)}</span>
+      <span style="color:${s?'var(--green)':'var(--amber)'}">${s?'→ SKU '+s.sku+(s.barcode?' · ШК '+escHtml(s.barcode):''):'→ не найден'}</span></div>`;
+  }).join('');
+  return `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <button class="btn accent" onclick="ozonRefresh()">⟳ обновить справочники</button>
+      <button class="btn muted" onclick="forgetOzonKeys()">отключить ключ</button>
+      <span id="ozon-status" style="font-size:12px;color:var(--muted)">${cache.updatedAt?'обновлено '+ozonWhen(cache.updatedAt):'данные ещё не загружены'}</span>
+    </div>
+    <div style="font-size:12px;color:var(--muted);line-height:1.6;margin-top:8px">Client-Id ${escHtml(keys.clientId)} · роли: ${(cache.roles||[]).length?(cache.roles||[]).map(r=>escHtml(r.name)).join(', '):'—'}${cache.keyExpiresAt?' · действует до '+ozonWhen(cache.keyExpiresAt):''}</div>
+    <details style="margin-top:12px"><summary style="cursor:pointer;font-size:12px;color:var(--muted)">Справочники Ozon</summary>
+      <details style="margin:8px 0"><summary style="cursor:pointer;font-size:12px;color:var(--muted)">Кластеры дашборда ↔ кластеры Ozon (у Ozon: ${clusters.length})</summary><div style="margin-top:6px">${clusterRows||'<span style="font-size:12px;color:var(--muted)">нет данных файла</span>'}</div></details>
+      <details><summary style="cursor:pointer;font-size:12px;color:var(--muted)">Товары ↔ SKU Ozon (найдено ${Object.keys(skus).length} из ${ALL_ARTICLES.length})</summary><div style="margin-top:6px">${skuRows}</div></details>
+    </details>`;
+}
+/* Одно место для всего, что задаётся однажды и забывается: ключи, таблица, копии, коробки, сроки.
+   Рабочие переключатели (горизонт, темп продаж, фильтр товаров) сюда не переезжают — за ними
+   посреди работы не набегаешься. Вкладка живёт отдельно от #dashboard: восстановление из копии
+   должно открываться и тогда, когда файл ещё не загружен и дашборда на экране нет. */
+function settingsViewHtml(){
+  const sec=(title,body,sub)=>`<div class="section-label" style="margin-top:1.6rem">${title}${sub?` <span style="font-family:var(--font);font-size:11px;text-transform:none;letter-spacing:0;color:var(--muted)">${sub}</span>`:''}</div>
+    <div class="block" style="padding:0.9rem 1.25rem">${body}</div>`;
+  const shops=getShops();
+  return sec('🏪 Магазины',
+      `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <button class="btn accent" onclick="openShops()">настроить кабинеты</button>
+        <span style="font-family:var(--font);font-size:12px;color:var(--muted)">${shops.length>1?escHtml(shops.map(s=>s.name).join(' · ')):'один магазин'}</span>
+        <span id="shops-note" style="display:none"></span>
+      </div>
+      <div style="font-size:11px;color:var(--muted);margin-top:8px;line-height:1.5">У каждого кабинета свои ключи Ozon, остатки, продажи и заявки. Склад, коробки и укладки общие.</div>`)
+    + sec('Ozon API', ozonKeysSettingsHtml(), 'ключ и справочники')
+    + sec('▤ Google Таблица', sheetCfgHtml()+cloudWhereHtml(), 'учёт отгрузок и синхронизация состояния')
+    + sec('💾 Резервные копии', storageBlockHtml().replace('margin-top:14px;padding-top:12px;border-top:1px solid var(--border)','margin-top:0'), 'единственный путь назад, если браузер вычистит хранилище')
+    + sec('📦 Коробки и укладки',
+      `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <button class="btn accent" onclick="togglePackRules()">открыть конструктор</button>
+        <span style="font-family:var(--font);font-size:12px;color:var(--muted)">типы коробок и схемы укладки</span>
+      </div>`)
+    + sec('Сроки доставки до кластеров', leadBlockHtml().replace('style="margin-top:12px"','style="margin-top:0"')
+      .replace('color:var(--muted)">Сроки доставки до кластеров','color:var(--muted)">показать таблицу сроков'), 'через сколько дней коробка доедет — считается в планировании');
+}
+function renderSettings(){
+  const el=document.getElementById('settings-section');
+  if(el) el.innerHTML=settingsViewHtml();
+}
 function ozonPanelHtml(){
   const open=lsGet(LS_OZON_OPEN,false)===true;
   const keys=getOzonKeys(), cache=getOzonCache();
   const head=`<div class="section-label" style="margin-top:2rem;display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap">
     <span style="cursor:pointer" onclick="toggleOzonPanel()">${open?'▾':'▸'} Ozon API · заявки на поставку${manyShops()?` · <span style="color:var(--accent)">${escHtml(activeShop().name)}</span>`:''}</span>
-    <span style="font-size:11px;font-family:var(--font);text-transform:none;letter-spacing:0;color:${keys?'var(--green)':'var(--muted)'}">${keys?'подключено · Client-Id '+escHtml(keys.clientId):'не подключено'}${cache.updatedAt?' · обновлено '+ozonWhen(cache.updatedAt):''}</span></div>`;
+    <span style="font-size:11px;font-family:var(--font);text-transform:none;letter-spacing:0;color:${keys?'var(--green)':'var(--muted)'}">${keys?'подключено · Client-Id '+escHtml(keys.clientId):'не подключено'}${cache.updatedAt?' · обновлено '+ozonWhen(cache.updatedAt):''}
+     · <span style="color:var(--accent);cursor:pointer" onclick="switchMainTab('settings')">настройки</span></span></div>`;
   if(!open) return head;
   let body;
   if(!keys){
-    body=`<div style="font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:10px">
-        Ключи берутся в личном кабинете Ozon: Настройки → Seller API → Сгенерировать ключ. Роль ключа определяет,
-        какие методы ему доступны; срок действия — 3 месяца, потом ключ нужно перевыпустить.
-        Ключ сохраняется только в этом браузере и не уходит в облачную синхронизацию. На другом устройстве введи его заново.
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        <input id="ozon-client-id" placeholder="Client-Id" class="fld" style="width:140px">
-        <input id="ozon-api-key" type="password" placeholder="Api-Key" class="fld" style="width:320px">
-        <button class="btn green" onclick="saveOzonKeys()">подключить</button>
-      </div>
-      <div id="ozon-status" style="font-family:var(--font);font-size:12px;color:var(--muted);margin-top:8px"></div>
-      ${storageBlockHtml()}`;
+    // Подключение ключа переехало в настройки: здесь только причина, почему заявок нет.
+    body=`<div style="font-size:12px;color:var(--muted);line-height:1.6">Ключ Ozon не подключён — без него заявку не создать.
+      <span style="color:var(--accent);cursor:pointer" onclick="switchMainTab('settings')">подключить в настройках</span></div>`;
   }else{
-    const clusters=cache.clusters||[], skus=cache.skus||{}, orders=cache.orders||[];
-    const dashClusters=rawData?[...new Set(rawData.map(r=>r.cluster))].sort():[];
-    const clusterRows=dashClusters.map(c=>{
-      const m=clusters.find(x=>ozonNorm(x.name)===ozonNorm(c));
-      return `<div style="font-family:var(--font);font-size:12px;padding:3px 0;border-bottom:1px solid var(--border)">
-        ${escHtml(c)} <span style="color:${m?'var(--green)':'var(--amber)'}">${m?'→ id '+m.id+' · складов: '+m.warehouses.length:'→ не найден у Ozon'}</span></div>`;
-    }).join('');
-    const skuRows=ALL_ARTICLES.map(a=>{
-      const s=skus[a];
-      return `<div style="font-family:var(--font);font-size:12px;padding:3px 0;border-bottom:1px solid var(--border)">
-        ${escHtml(artName(a))} <span style="color:var(--muted)">${escHtml(a)}</span>
-        <span style="color:${s?'var(--green)':'var(--amber)'}">${s?'→ SKU '+s.sku+(s.barcode?' · ШК '+escHtml(s.barcode):''):'→ не найден'}</span></div>`;
-    }).join('');
+    const orders=cache.orders||[];
     // по умолчанию показываем только готовые к отгрузке: именно их этикетки нужны,
     // а «выбрать все» сразу даёт набор для скачивания одной кнопкой
     const ordersAll=ordersAllOnce;
@@ -3667,22 +3717,7 @@ function ozonPanelHtml(){
         <span id="labels-all" style="font-family:var(--font);font-size:12px;color:${ozonMergeState&&ozonMergeState.error?'var(--red)':ozonMergeState&&ozonMergeState.busy?'var(--accent)':'var(--green)'}">${ozonMergeState?escHtml(ozonMergeState.error||ozonMergeState.msg):''}</span></div>`:''}
       <div class="table-wrap"><table><thead><tr><th style="width:28px"><input type="checkbox" ${pickedBoxes===shownKeys.length&&shownKeys.length?'checked':''} title="выбрать все коробки" onchange="ozonToggleAllPicks(${escHtml(JSON.stringify(shownKeys))})" style="cursor:pointer;accent-color:var(--accent)"></th><th>Заявка</th><th>Статус</th><th>Слот</th><th>Кластер</th><th>Что внутри</th><th></th></tr></thead><tbody>${orderRows}</tbody></table></div>
       </div>
-      <div class="section-label" style="margin-top:1.4rem">Настройки отгрузки</div>
-      <div class="block" style="padding:0.9rem 1.25rem">
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-          <button class="btn accent" onclick="ozonRefresh()">⟳ обновить справочники</button>
-          <button class="btn muted" onclick="forgetOzonKeys()">отключить ключ</button>
-          <span id="ozon-status" style="font-size:12px;color:var(--muted)">${cache.updatedAt?'обновлено '+ozonWhen(cache.updatedAt):'данные ещё не загружены'}</span>
-        </div>
-        <div style="font-size:12px;color:var(--muted);line-height:1.6;margin-top:8px">Client-Id ${escHtml(keys.clientId)} · роли: ${(cache.roles||[]).length?(cache.roles||[]).map(r=>escHtml(r.name)).join(', '):'—'}${cache.keyExpiresAt?' · действует до '+ozonWhen(cache.keyExpiresAt):''}</div>
-        ${sheetCfgHtml()}${cloudWhereHtml()}
-        ${storageBlockHtml()}
-        <details style="margin-top:12px"><summary style="cursor:pointer;font-size:12px;color:var(--muted)">Справочники Ozon</summary>
-          <details style="margin:8px 0"><summary style="cursor:pointer;font-size:12px;color:var(--muted)">Кластеры дашборда ↔ кластеры Ozon (у Ozon: ${clusters.length})</summary><div style="margin-top:6px">${clusterRows||'<span style="font-size:12px;color:var(--muted)">нет данных файла</span>'}</div></details>
-          <details><summary style="cursor:pointer;font-size:12px;color:var(--muted)">Товары ↔ SKU Ozon (найдено ${Object.keys(skus).length} из ${ALL_ARTICLES.length})</summary><div style="margin-top:6px">${skuRows}</div></details>
-        </details>
-        ${leadBlockHtml()}
-      </div>`;
+      `;
   }
   // С ключом блоки раскладываются сами; без ключа это одна форма, ей рамка нужна.
   return head+(keys?body:`<div class="block" style="padding:0.75rem 1.25rem;margin-top:0">${body}</div>`);
@@ -5160,7 +5195,7 @@ function expandSalesDaily(compact){
 // Клик по облаку: настроено — проверяем запись и чтение, нет — ведём в настройки.
 async function cloudStatusClick(){
   const s=document.getElementById('cloud-status');
-  if(!getSheetCfg()){ switchView('ship'); return; }
+  if(!getSheetCfg()){ switchMainTab('settings'); return; }
   const back=s?s.textContent:'';
   try{
     if(s){ s.textContent='проверяю…'; s.style.color='var(--accent)'; }
@@ -5289,7 +5324,7 @@ async function verifyCloud(savedAt){
     const rec=back&&back.data;
     const s=document.getElementById('cloud-status');
     if(!rec||back.broken){
-      saveWarn('облако не читается обратно: сохранить получилось, а прочитать — нет. Нажми «проверить хранилище» в настройках отгрузки и не полагайся на синхронизацию, пока не починим.');
+      saveWarn('облако не читается обратно: сохранить получилось, а прочитать — нет. Нажми «проверить хранилище» в настройках и не полагайся на синхронизацию, пока не починим.');
       if(s){ s.textContent='облако битое'; s.style.color='var(--red)'; }
       cloudDiag('ОШИБКА проверки: файл состояния не читается');
       return false;
@@ -5496,6 +5531,8 @@ function paceChipsHtml(){
 }
 function redraw(){
   renderShopChip();
+  const setEl=document.getElementById('settings-section');
+  if(setEl&&setEl.style.display==='block') renderSettings();
   // Новогодний горизонт тает с каждым днём — пересчитываем его перед каждой отрисовкой.
   if(nyOn()) currentPeriod=nyPlan().period;
   const tab=document.getElementById('ny-tab');
@@ -7966,6 +8003,16 @@ function renderDashStatus(){
 }
 function switchMainTab(tab){
   document.getElementById('mtab-sales').classList.toggle('active',tab==='sales');
+  const setBtn=document.getElementById('mtab-settings'), setEl=document.getElementById('settings-section');
+  if(setBtn) setBtn.classList.toggle('active',tab==='settings');
+  if(tab==='settings'){
+    ['upload-section','dashboard','reset-wrap','sales-section'].forEach(id=>{ const e=document.getElementById(id); if(e) e.style.display='none'; });
+    ['plan','pack','ship'].forEach(v=>{ const b=document.getElementById('mtab-'+v); if(b) b.classList.remove('active'); });
+    const st=document.getElementById('dash-status'); if(st) st.style.display='none';
+    if(setEl){ setEl.style.display='block'; renderSettings(); }
+    return;
+  }
+  if(setEl) setEl.style.display='none';
   const supplyLoaded = !!rawData;
   if(tab==='supply'){
     // Поставки: если данные загружены — дашборд, иначе — зона загрузки
