@@ -164,17 +164,13 @@ h1{font-family:var(--mono);font-size:18px;font-weight:600;letter-spacing:-0.02em
 .ny-cfg{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px;font-family:var(--font);font-size:11px;color:var(--muted);}
 /* Сколько из общей новогодней цифры чьё */
 /* Кабинеты на странице отгрузки */
-.ship-shops{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:2rem;}
-.ship-shops-cap{font-family:var(--font);font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:0.06em;}
-.ship-shop{font-family:var(--font);font-size:12px;color:var(--muted);background:var(--bg3);
-  border:1px solid transparent;border-radius:999px;padding:4px 12px;cursor:pointer;}
-.ship-shop.on{color:var(--accent);border-color:var(--accent);cursor:default;}
-.ship-shop.wait{color:var(--text);border-color:var(--amber);}
-.ship-shop:not(.on):hover{border-color:var(--accent);color:var(--text);}
-.ship-shop-sub{opacity:0.75;font-size:11px;margin-left:6px;}
-.ship-other{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;padding:8px 12px;
-  border:1px dashed var(--border);border-radius:8px;font-family:var(--font);font-size:12px;color:var(--muted);}
-.ship-other b{color:var(--text);font-weight:500;}
+/* Заголовок кабинета внутри списка упакованного: коробки всех кабинетов лежат одним
+   списком, но заявка у каждого своя — значит, видно должно быть, где кончается один. */
+.ship-cab{display:flex;align-items:center;gap:8px;font-family:var(--font);font-size:11px;
+  color:var(--muted);text-transform:uppercase;letter-spacing:0.06em;margin:12px 0 4px;}
+.ship-cab:first-child{margin-top:2px;}
+.ship-cab b{color:var(--text);font-weight:500;text-transform:none;letter-spacing:0;font-size:12px;}
+.ship-cab-line{flex:1;height:1px;background:var(--border);}
 .ny-shops{display:flex;gap:16px;flex-wrap:wrap;align-items:center;margin-top:8px;
   font-family:var(--font);font-size:11px;color:var(--muted);}
 .ny-shops b{color:var(--text);font-weight:500;}
@@ -501,7 +497,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   <header>
     <h1>supply.dashboard</h1>
     <span class="tag">ozon FBO/FBS</span>
-    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.242</span>
+    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.243</span>
     <span id="shop-wrap"></span>
     <div class="header-right" id="reset-wrap" style="display:none">
       <div class="period-tabs">
@@ -1232,9 +1228,15 @@ async function leadAutoCollect(){
 // Поэтому запросы идут строго по очереди, с нужными паузами и повтором при 429.
 const OZON_SLOW=/^\/v[12]\/draft\/(direct|crossdock|multi-cluster)\/create$|^\/v2\/draft\/supply\/create$/;
 const OZON_MINUTE=/^\/v1\/analytics\/data$/;   // документация: не больше 1 запроса в минуту
-let _ozonGate=Promise.resolve(), _ozonLast=0, _ozonLastSlow=0, _ozonLastMinute=0;
-async function ozonApi(path,body){
-  const run=()=>ozonApiRaw(path,body);
+let _ozonGate=Promise.resolve(), _ozonLast=0;
+/* Лимиты «черновик раз в 31 секунду» и «заявка раз в минуту» Ozon считает по ключу продавца.
+   Поэтому ждём отдельно в каждом кабинете: иначе заявка второго магазина без нужды стоит
+   в очереди за первым, хотя её лимит свободен. */
+let _ozonSlowAt={}, _ozonMinuteAt={};
+/* shop — кабинет, чьим ключом идёт запрос. Без него берётся открытый: так работают все
+   прежние вызовы. Явный кабинет нужен отгрузке — она оформляет заявки сразу по всем. */
+async function ozonApi(path,body,shop){
+  const run=()=>ozonApiRaw(path,body,shop);
   const p=_ozonGate.then(run,run);
   _ozonGate=p.then(()=>{},()=>{});
   return p;
@@ -1271,20 +1273,21 @@ function ozonAddArticles(list){
   if(added){ refreshFocus(); scheduleSave&&scheduleSave(); }
   return added;
 }
-async function ozonApiRaw(path,body){
-  const k=getOzonKeys();
-  if(!k) throw new Error('не введены Client-Id и Api-Key');
+async function ozonApiRaw(path,body,shop){
+  const who=shop||activeShopId();
+  const k=inShop(who,getOzonKeys);
+  if(!k) throw new Error('не введены Client-Id и Api-Key'+(shop&&shop!==activeShopId()?' в кабинете «'+shopName(who)+'»':''));
   const slow=OZON_SLOW.test(path), minute=OZON_MINUTE.test(path);
   for(let attempt=0;attempt<6;attempt++){
     // пауза перед запросом: 0.4 с на обычные, 31 с между созданиями черновиков и заявок
     let wait=Math.max(0,_ozonLast+400-Date.now());
-    if(slow) wait=Math.max(wait,_ozonLastSlow+31000-Date.now());
-    if(minute) wait=Math.max(wait,_ozonLastMinute+61000-Date.now());
+    if(slow) wait=Math.max(wait,(_ozonSlowAt[who]||0)+31000-Date.now());
+    if(minute) wait=Math.max(wait,(_ozonMinuteAt[who]||0)+61000-Date.now());
     if(wait>1500) ozonNote('жду лимит Ozon: '+Math.ceil(wait/1000)+' с…');
     if(wait>0) await ozonPause(wait);
     _ozonLast=Date.now();
-    if(slow) _ozonLastSlow=Date.now();
-    if(minute) _ozonLastMinute=Date.now();
+    if(slow) _ozonSlowAt[who]=Date.now();
+    if(minute) _ozonMinuteAt[who]=Date.now();
     const r=await fetch(OZON_API+path,{method:'POST',
       headers:{'Content-Type':'application/json','Client-Id':k.clientId,'Api-Key':k.apiKey},
       body:JSON.stringify(body||{})});
@@ -1625,12 +1628,12 @@ function ozonOrderClusters(orderId){
   }).filter(Boolean);
   return [...new Set(names)].join(', ');
 }
-function ozonOrderItems(orderId){
+function ozonOrderItems(orderId,shop){
   const by={};
-  getAdjs().forEach(a=>{ if(String(a.ozonOrderId||'')===String(orderId)) by[a.article]=(by[a.article]||0)+a.qty; });
+  adjsOfShop(shop).forEach(a=>{ if(String(a.ozonOrderId||'')===String(orderId)) by[a.article]=(by[a.article]||0)+a.qty; });
   const mine=Object.entries(by).map(([art,q])=>({name:artName(art),qty:q}));
   if(mine.length) return mine;
-  const saved=(getOzonCache().orderItems||{})[String(orderId)];
+  const saved=(inShop(shop,getOzonCache).orderItems||{})[String(orderId)];
   return Array.isArray(saved)?saved:[];
 }
 // Состав чужой заявки — у Ozon. Спрашиваем по кнопке, а не на каждой перерисовке: заявок
@@ -1645,10 +1648,10 @@ async function ozonAskItems(orderId){
   }catch(e){ ozonItemsBusy={orderId,msg:e.message}; }
   redraw();
 }
-async function ozonFetchOrderItems(orderId){
-  const c=getOzonCache();
+async function ozonFetchOrderItems(orderId,shop){
+  const c=inShop(shop,getOzonCache);
   let ord=(c.orders||[]).find(x=>String(x.id)===String(orderId));
-  if(!ord||!(ord.supplies||[]).length) ord=await ozonOrderInfo(orderId);
+  if(!ord||!(ord.supplies||[]).length) ord=await ozonOrderInfo(orderId,shop);
   const bundles=((ord&&ord.supplies)||[]).map(s=>s.bundleId).filter(Boolean);
   if(!bundles.length) throw new Error('у заявки нет состава');
   const skuToArt={};
@@ -1659,7 +1662,7 @@ async function ozonFetchOrderItems(orderId){
     for(let page=0;page<20;page++){
       const body={bundle_ids:[String(id)],limit:100};
       if(lastId) body.last_id=lastId;
-      const r=await ozonApi('/v1/supply-order/bundle',body);
+      const r=await ozonApi('/v1/supply-order/bundle',body,shop);
       const items=r.items||r.result||[];
       items.forEach(it=>{
         const canon=artCanon(it.offer_id);
@@ -1673,16 +1676,18 @@ async function ozonFetchOrderItems(orderId){
     }
   }
   const list=Object.entries(by).map(([name,qty])=>({name,qty}));
-  const cache=getOzonCache();          // перечитываем: за время запроса кэш мог обновиться
-  cache.orderItems={...(cache.orderItems||{}),[String(orderId)]:list};
-  saveOzonCache(cache);
+  inShop(shop,()=>{
+    const cache=getOzonCache();        // перечитываем: за время запроса кэш мог обновиться
+    cache.orderItems={...(cache.orderItems||{}),[String(orderId)]:list};
+    saveOzonCache(cache);
+  });
   return list;
 }
-async function ozonOrderInfo(orderId){
-  const c=getOzonCache();
+async function ozonOrderInfo(orderId,shop){
+  const c=inShop(shop,getOzonCache);
   const known=(c.orders||[]).find(x=>String(x.id)===String(orderId));
   if(known&&known.number) return known;
-  const got=await ozonApi('/v3/supply-order/get',{order_ids:[String(orderId)]});
+  const got=await ozonApi('/v3/supply-order/get',{order_ids:[String(orderId)]},shop);
   const ord=(got.orders||[])[0];
   if(!ord) return known||{id:orderId};
   const rec={id:ord.order_id,number:ord.order_number,state:ord.state,
@@ -1691,16 +1696,16 @@ async function ozonOrderInfo(orderId){
     timeslot:((ord.timeslot||{}).timeslot)||null,
     supplies:(ord.supplies||[]).map(s=>({id:s.supply_id,state:s.state,bundleId:s.bundle_id,clusterId:s.macrolocal_cluster_id}))};
   c.orders=[rec,...(c.orders||[]).filter(x=>String(x.id)!==String(orderId))];
-  saveOzonCache(c);
+  inShop(shop,()=>saveOzonCache(c));
   return rec;
 }
 /* Ключ строки учёта. Нужен, чтобы запись «упаковано» и запись «заявка создана» попадали
    в одну строку таблицы, а не плодили дубли: оба раза ключ считается от самих коробок. */
 function sheetRowKey(article,ts){ return 'p'+(ts||0)+'-'+article; }
 // Строки по заявке: одна строка на товар, как в таблице учёта.
-async function sheetRows(orderId){
+async function sheetRows(orderId,shop){
   const cfg=getSheetCfg()||{};
-  const order=await ozonOrderInfo(orderId)||{};
+  const order=await ozonOrderInfo(orderId,shop)||{};
   const MONTHS=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
   const fmt=d=>d?d.getDate()+' '+MONTHS[d.getMonth()]:''; // как в твоей таблице учёта
   const state=String(order.state||'').replace(/^ORDER_STATE_/,'');
@@ -1709,7 +1714,7 @@ async function sheetRows(orderId){
   // Только отметка «отгружено» (ручная) — дата оформления заявки сюда не годится:
   // вечером оформил, утром увёз, а в таблице стояло бы вчерашнее число.
   let sentAt='';
-  getAdjs().forEach(a=>{
+  adjsOfShop(shop).forEach(a=>{
     if(String(a.ozonOrderId||'')!==String(orderId))return;
     if(a.sentAt&&(!sentAt||a.sentAt<sentAt)) sentAt=a.sentAt;
     const k=packKeyOf(a)+'|'+a.qty;
@@ -1722,8 +1727,8 @@ async function sheetRows(orderId){
   // Своих записей может не быть: заявку собирали не здесь или чистили хранилище. Состав тогда
   // берём у Ozon — количество по товару известно, разбивки по коробкам нет, её проставишь сам.
   if(!Object.keys(by).length){
-    let items=ozonOrderItems(orderId);
-    if(!items.length){ try{ items=await ozonFetchOrderItems(orderId); }catch(e){} }
+    let items=ozonOrderItems(orderId,shop);
+    if(!items.length){ try{ items=await ozonFetchOrderItems(orderId,shop); }catch(e){} }
     const artByName={};
     ALL_ARTICLES.forEach(a=>{ artByName[artName(a)]=a; });
     return items.map(i=>({
@@ -1755,16 +1760,16 @@ async function sheetRows(orderId){
     cluster:order.warehouse||'',
   }));
 }
-async function sheetSend(orderId,auto,pass){
+async function sheetSend(orderId,auto,pass,shop){
   const cfg=getSheetCfg();
   if(!cfg){ if(!auto) alert('Сначала настрой Google Таблицу в разделе ниже.'); return; }
   // Скрипт таблицы только дописывает строки, поэтому повтор создаст вторую копию — спрашиваем.
-  const already=getAdjs().filter(a=>String(a.ozonOrderId||'')===String(orderId));
-  const wasSent=already.length?already.every(a=>a.sheetSentAt):!!((getOzonCache().sheetSentOrders||{})[String(orderId)]);
+  const already=adjsOfShop(shop).filter(a=>String(a.ozonOrderId||'')===String(orderId));
+  const wasSent=already.length?already.every(a=>a.sheetSentAt):!!((inShop(shop,getOzonCache).sheetSentOrders||{})[String(orderId)]);
   if(!auto&&wasSent
      &&!confirm('Строки этой заявки уже записаны в таблицу. Записать ещё раз?')) return;
 
-  const rows=await sheetRows(orderId);
+  const rows=await sheetRows(orderId,shop);
   if(!rows.length){ if(!auto) alert('Нет строк для этой заявки.'); return; }
   sheetState={orderId,busy:true,msg:'отправляю в таблицу…',error:''};
   redraw();
@@ -1781,19 +1786,21 @@ async function sheetSend(orderId,auto,pass){
       ?'✓ дата отгрузки проставлена: '+upd+' '+pkPlural(upd,'строка','строки','строк')
       :'✓ в таблице: '+rows.length+' '+pkPlural(rows.length,'строка','строки','строк')
         +(rows.every(r=>!r.shipDate)?' · дата появится после отгрузки':'');
-    const adjs=getAdjs();
+    const adjs=adjsOfShop(shop);
     let marked=0;
     adjs.forEach(a=>{ if(String(a.ozonOrderId||'')===String(orderId)){
       a.sheetSentAt=a.sheetSentAt||new Date().toISOString();
       if(pass==='date') a.sheetDateAt=new Date().toISOString();
       marked++;
     } });
-    saveAdjs(adjs);
-    if(!marked){ // своих записей нет — помним по заявке, иначе кнопка снова позовёт записывать
-      const c=getOzonCache();
-      c.sheetSentOrders={...(c.sheetSentOrders||{}),[String(orderId)]:new Date().toISOString()};
-      saveOzonCache(c);
-    }
+    inShop(shop,()=>{
+      saveAdjs(adjs);
+      if(!marked){ // своих записей нет — помним по заявке, иначе кнопка снова позовёт записывать
+        const c=getOzonCache();
+        c.sheetSentOrders={...(c.sheetSentOrders||{}),[String(orderId)]:new Date().toISOString()};
+        saveOzonCache(c);
+      }
+    });
   }catch(e){ sheetState.error=e.message; sheetState.msg=''; }
   sheetState.busy=false;
   redraw();
@@ -1832,12 +1839,13 @@ async function sheetSendPicked(orderIds){
  *  заявки и без даты отгрузки; когда заявка появится, тот же ключ их дополнит, а не
  *  продублирует. Коробки остаются упакованными и доступными для заявки. */
 let sheetPackState=null;
-async function sheetSendPacked(cluster,quiet){
+async function sheetSendPacked(key,quiet){
   const cfg=getSheetCfg();
   if(!cfg){ alert('Сначала настрой Google Таблицу в настройках отгрузки.'); return; }
-  const grp=packedByCluster().find(g=>g.cluster===cluster);
+  const grp=packedByCluster().find(g=>g.key===key);
   if(!grp){ alert('В этом кластере нет упакованных коробок.'); return; }
-  const adjs=getAdjs();
+  const cluster=grp.cluster, shop=grp.shop;
+  const adjs=adjsOfShop(shop);
   const by={};
   grp.idx.forEach(i=>{
     const a=adjs[i]; if(!a)return;
@@ -1865,7 +1873,7 @@ async function sheetSendPacked(cluster,quiet){
   if(!quiet&&!confirm('Записать в таблицу упакованное без заявки?'+String.fromCharCode(10)+String.fromCharCode(10)
     +cluster+': '+what+' · коробок '+grp.idx.length+String.fromCharCode(10)+String.fromCharCode(10)
     +'Номер заявки и дата отгрузки появятся позже, когда создашь заявку. Коробки останутся упакованными.'))return;
-  sheetPackState={cluster,busy:true,msg:'отправляю в таблицу…'};
+  sheetPackState={cluster:key,busy:true,msg:'отправляю в таблицу…'};
   redraw();
   try{
     const r=await fetch(cfg.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
@@ -1874,12 +1882,13 @@ async function sheetSendPacked(cluster,quiet){
     if(!r.ok) throw new Error('HTTP '+r.status+': '+text.slice(0,140));
     let res=null; try{ res=JSON.parse(text); }catch(e){}
     if(res&&res.error) throw new Error(res.error);
-    const all=getAdjs();
+    const all=adjsOfShop(shop);
     grp.idx.forEach(i=>{ if(all[i]) all[i].sheetPackedAt=new Date().toISOString(); });
-    saveAdjs(all);
-    sheetPackState={cluster,busy:false,msg:'✓ в таблице: '+rows.length+' '+pkPlural(rows.length,'строка','строки','строк')};
+    inShop(shop,()=>saveAdjs(all));
+    syncShopAdjs(shop);
+    sheetPackState={cluster:key,busy:false,msg:'✓ в таблице: '+rows.length+' '+pkPlural(rows.length,'строка','строки','строк')};
   }catch(e){
-    sheetPackState={cluster,busy:false,msg:'',error:e.message};
+    sheetPackState={cluster:key,busy:false,msg:'',error:e.message};
     if(quiet) throw e;
   }
   redraw();
@@ -1888,15 +1897,16 @@ async function sheetSendPacked(cluster,quiet){
 async function sheetSendPackedPicked(){
   if(!getSheetCfg()){ alert('Сначала настрой Google Таблицу в настройках отгрузки.'); return; }
   const chosen=ozonSelected();
-  const groups=packedByCluster().filter(g=>chosen.includes(g.cluster));
+  const groups=packedByCluster().filter(g=>chosen.includes(g.key));
   if(!groups.length){ alert('Отметь галочками кластеры.'); return; }
   const nl=String.fromCharCode(10);
-  const plan=groups.map(g=>g.cluster+': '+g.total+' шт · коробок '+g.idx.length).join(nl);
+  const many=manyShops();
+  const plan=groups.map(g=>g.cluster+(many?' · '+g.shopName:'')+': '+g.total+' шт · коробок '+g.idx.length).join(nl);
   if(!confirm('Записать в таблицу упакованное без создания заявок?'+nl+nl+plan+nl+nl
     +'Номера заявок и даты отгрузки подставятся потом сами, когда создашь заявки. Коробки останутся упакованными.'))return;
   const fail=[];
   for(const g of groups){
-    try{ await sheetSendPacked(g.cluster,true); }catch(e){ fail.push(g.cluster); }
+    try{ await sheetSendPacked(g.key,true); }catch(e){ fail.push(g.cluster); }
   }
   sheetPackState={cluster:'',busy:false,
     msg:fail.length?('записаны не все, не вышло: '+fail.join(', '))
@@ -2020,7 +2030,10 @@ function ozonToggleAllPicks(shownKeys){
 let ozonLabelState=null; // {orderId, busy, msg, error} — этикетки одной заявки
 let ozonMergeState=null; // {busy, msg, error} — общий PDF по отмеченным заявкам
 
-function ozonCargoPlan(orderId){
+function ozonCargoPlan(orderId,shop){
+  return inShop(shop,()=>ozonCargoPlanHere(orderId));
+}
+function ozonCargoPlanHere(orderId){
   const rules=getPackRules(), skus=getOzonCache().skus||{};
   const boxes=[], problems=[], notes=[];
   const all=getAdjs();
@@ -2036,17 +2049,17 @@ function ozonCargoPlan(orderId){
   });
   return {boxes,problems,notes};
 }
-async function ozonSupplyIdOf(orderId){
-  const o=(getOzonCache().orders||[]).find(x=>String(x.id)===String(orderId));
+async function ozonSupplyIdOf(orderId,shop){
+  const o=(inShop(shop,getOzonCache).orders||[]).find(x=>String(x.id)===String(orderId));
   if(o&&o.supplies&&o.supplies.length)return {supplyId:o.supplies[0].id,count:o.supplies.length};
-  const got=await ozonApi('/v3/supply-order/get',{order_ids:[String(orderId)]});
+  const got=await ozonApi('/v3/supply-order/get',{order_ids:[String(orderId)]},shop);
   const ord=(got.orders||[])[0]||{};
   const sup=(ord.supplies||[])[0]||{};
   return {supplyId:sup.supply_id,count:(ord.supplies||[]).length};
 }
 // Передача состава грузомест. auto=true — сразу после создания заявки, без вопросов.
-async function ozonSendCargoes(orderId,auto){
-  const plan=ozonCargoPlan(orderId);
+async function ozonSendCargoes(orderId,auto,shop){
+  const plan=ozonCargoPlan(orderId,shop);
   if(!plan.boxes.length){
     const msg=plan.problems.join(' · ')||'нет коробок';
     if(auto){ ozonCargoState={orderId,busy:false,msg:'',error:msg,cargoIds:[]}; redraw(); return {count:0,error:msg}; }
@@ -2061,15 +2074,15 @@ async function ozonSendCargoes(orderId,auto){
   ozonCargoState={orderId,busy:true,msg:'передаю грузоместа…',error:'',cargoIds:[],problems:plan.problems,notes:plan.notes};
   redraw();
   try{
-    const {supplyId}=await ozonSupplyIdOf(orderId);
+    const {supplyId}=await ozonSupplyIdOf(orderId,shop);
     if(!supplyId) throw new Error('не нашёл поставку внутри заявки');
     ozonCargoState.supplyId=supplyId;
     const cargoes=plan.boxes.map((b,i)=>({key:'box'+(i+1),value:{type:'BOX',items:[{barcode:b.barcode,quantity:b.qty}]}}));
-    const res=await ozonApi('/v1/cargoes/create',{supply_id:supplyId,delete_current_version:true,cargoes});
+    const res=await ozonApi('/v1/cargoes/create',{supply_id:supplyId,delete_current_version:true,cargoes},shop);
     if(!res.operation_id) throw new Error('Ozon не принял грузоместа: '+JSON.stringify(res.errors||{}).slice(0,200));
     let info=null;
     for(let i=0;i<20;i++){
-      info=await ozonApi('/v2/cargoes/create/info',{operation_id:res.operation_id});
+      info=await ozonApi('/v2/cargoes/create/info',{operation_id:res.operation_id},shop);
       if(info.status==='SUCCESS'||info.status==='FAILED')break;
       await ozonSleep(2000);
     }
@@ -2082,7 +2095,7 @@ async function ozonSendCargoes(orderId,auto){
     ozonCargoState.cargoIds=made.map(c=>(c.value||{}).cargo_id).filter(Boolean);
     const n=ozonCargoState.cargoIds.length;
     ozonCargoState.msg='✓ грузоместа переданы: '+n+' '+pkPlural(n,'коробка','коробки','коробок');
-    const adjs=getAdjs(); // помечаем отправки, чтобы не показывать кнопку повтора зря
+    const adjs=adjsOfShop(shop); // помечаем отправки, чтобы не показывать кнопку повтора зря
     adjs.forEach(a=>{ if(String(a.ozonOrderId||'')===String(orderId)) a.cargoSentAt=new Date().toISOString(); });
     // Ozon отвечает парами «ключ коробки → cargo_id». Ключи мы задавали сами (box1, box2…),
     // поэтому связь точная — записываем её в отправку, чтобы подпись на этикетке не гадала.
@@ -2091,7 +2104,7 @@ async function ozonSendCargoes(orderId,auto){
       const box=plan.boxes[i], id=(c.value||{}).cargo_id;
       if(box&&id&&adjs[box.adjIdx]) adjs[box.adjIdx].cargoId=String(id);
     });
-    saveAdjs(adjs);
+    inShop(shop,()=>saveAdjs(adjs));
     ozonCargoState.busy=false;
     redraw();
     return {count:n,error:''};
@@ -2104,8 +2117,8 @@ async function ozonSendCargoes(orderId,auto){
 
 // Что написать на этикетке каждого грузоместа. Возвращаем подписи в порядке ids —
 // или пустые строки, если состав неизвестен: лучше без подписи, чем с неверной.
-async function ozonCargoTexts(orderId,ids,supplyId){
-  const ours=getAdjs().filter(a=>String(a.ozonOrderId||'')===String(orderId));
+async function ozonCargoTexts(orderId,ids,supplyId,shop){
+  const ours=adjsOfShop(shop).filter(a=>String(a.ozonOrderId||'')===String(orderId));
   const label=a=>sheetCodeOf(a)+' · '+a.qty;
   // Точный путь: cargo_id записан в отправку при создании грузомест.
   const byId={};
@@ -2115,8 +2128,8 @@ async function ozonCargoTexts(orderId,ids,supplyId){
   // Состав записан не у всех коробок — так бывает, когда заявку собирали не в дашборде или
   // ещё до того, как он стал запоминать cargo_id. Тогда спрашиваем состав у самого Ozon.
   if(supplyId) try{
-    const got=await ozonApi('/v1/cargoes/get',{supply_ids:[String(supplyId)]});
-    const skus=getOzonCache().skus||{};
+    const got=await ozonApi('/v1/cargoes/get',{supply_ids:[String(supplyId)]},shop);
+    const skus=inShop(shop,getOzonCache).skus||{};
     const byBar={}, bySku={};
     Object.entries(skus).forEach(([art,s])=>{
       if(s&&s.barcode) byBar[String(s.barcode)]=art;
@@ -2211,52 +2224,52 @@ async function ozonLabelsPdf(parts){
 // Этикетки заявки кусками: [{blob,text,count}]. Когда коробки разные, просим этикетку
 // отдельно на каждую — тогда страница и её содержимое связаны по построению, а не по порядку.
 /** Этикетки по выбранным коробкам: заявки те же, но грузоместа — только отмеченные. */
-async function ozonLabelPartsFor(orderId,cargoIds,say){
-  if(!cargoIds||!cargoIds.length) return ozonLabelParts(orderId,say);
-  const {supplyId}=await ozonSupplyIdOf(orderId);
+async function ozonLabelPartsFor(orderId,cargoIds,say,shop){
+  if(!cargoIds||!cargoIds.length) return ozonLabelParts(orderId,say,shop);
+  const {supplyId}=await ozonSupplyIdOf(orderId,shop);
   if(!supplyId) throw new Error('не нашёл поставку внутри заявки');
-  const texts=await ozonCargoTexts(orderId,cargoIds,supplyId);
+  const texts=await ozonCargoTexts(orderId,cargoIds,supplyId,shop);
   const same=texts.every(t=>t===texts[0]);
-  if(same) return [{blob:await ozonLabelFile(supplyId,cargoIds),text:texts[0]||'',count:cargoIds.length}];
+  if(same) return [{blob:await ozonLabelFile(supplyId,cargoIds,shop),text:texts[0]||'',count:cargoIds.length}];
   const parts=[];
   for(let i=0;i<cargoIds.length;i++){
     if(say) say('коробка '+(i+1)+' из '+cargoIds.length+'…');
-    parts.push({blob:await ozonLabelFile(supplyId,[cargoIds[i]]),text:texts[i],count:1});
+    parts.push({blob:await ozonLabelFile(supplyId,[cargoIds[i]],shop),text:texts[i],count:1});
   }
   return parts;
 }
-async function ozonLabelParts(orderId,say){
-  const {supplyId}=await ozonSupplyIdOf(orderId);
+async function ozonLabelParts(orderId,say,shop){
+  const {supplyId}=await ozonSupplyIdOf(orderId,shop);
   if(!supplyId) throw new Error('не нашёл поставку внутри заявки');
   let ids=(ozonCargoState&&String(ozonCargoState.orderId)===String(orderId)&&(ozonCargoState.cargoIds||[]).length)
     ?ozonCargoState.cargoIds:[];
   if(!ids.length){
-    const got=await ozonApi('/v1/cargoes/get',{supply_ids:[String(supplyId)]});
+    const got=await ozonApi('/v1/cargoes/get',{supply_ids:[String(supplyId)]},shop);
     ids=(((got.supply||[])[0]||{}).cargoes||[]).map(c=>c.cargo_id).filter(Boolean);
   }
   if(!ids.length) throw new Error('в заявке нет грузомест');
-  const texts=await ozonCargoTexts(orderId,ids,supplyId);
+  const texts=await ozonCargoTexts(orderId,ids,supplyId,shop);
   const same=texts.every(t=>t===texts[0]);
-  if(same) return [{blob:await ozonLabelFile(supplyId,ids),text:texts[0]||'',count:ids.length}];
+  if(same) return [{blob:await ozonLabelFile(supplyId,ids,shop),text:texts[0]||'',count:ids.length}];
   const parts=[];
   for(let i=0;i<ids.length;i++){
     if(say) say('этикетка коробки '+(i+1)+' из '+ids.length+'…');
-    parts.push({blob:await ozonLabelFile(supplyId,[ids[i]]),text:texts[i],count:1});
+    parts.push({blob:await ozonLabelFile(supplyId,[ids[i]],shop),text:texts[i],count:1});
   }
   return parts;
 }
-async function ozonLabelFile(supplyId,ids){
-  const res=await ozonApi('/v1/cargoes-label/create',{supply_id:supplyId,cargoes:ids.map(id=>({cargo_id:id}))});
+async function ozonLabelFile(supplyId,ids,shop){
+  const res=await ozonApi('/v1/cargoes-label/create',{supply_id:supplyId,cargoes:ids.map(id=>({cargo_id:id}))},shop);
   if(!res.operation_id) throw new Error('этикетки не заказались: '+JSON.stringify(res.errors||{}).slice(0,160));
   let got=null;
   for(let i=0;i<20;i++){
-    got=await ozonApi('/v1/cargoes-label/get',{operation_id:res.operation_id});
+    got=await ozonApi('/v1/cargoes-label/get',{operation_id:res.operation_id},shop);
     if(got.status==='SUCCESS'||got.status==='FAILED')break;
     await ozonSleep(2000);
   }
   if(!got||got.status!=='SUCCESS') throw new Error('этикетки не готовы: '+((got&&got.status)||'нет ответа'));
   const r=got.result||{};
-  const k=getOzonKeys();
+  const k=inShop(shop,getOzonKeys);
   // Ozon отдаёт либо прямую ссылку, либо guid для выдачи файла — пробуем оба варианта
   const tries=[];
   if(r.file_url) tries.push(()=>fetch(r.file_url));
@@ -2378,26 +2391,26 @@ function ozonOrderBoxes(orderId){
     .filter(a=>String(a.ozonOrderId||'')===String(orderId))
     .map(a=>({cargoId:a.cargoId?String(a.cargoId):'', article:a.article, cluster:a.cluster, qty:a.qty}));
 }
-async function ozonLabels(orderId){
+async function ozonLabels(orderId,shop){
   ozonLabelState={orderId,busy:true,msg:'готовлю этикетки…',error:''};
   redraw();
   try{
     const say=t=>{ ozonLabelState.msg=t; redraw(); };
-    const parts=await ozonLabelParts(orderId,say);
+    const parts=await ozonLabelParts(orderId,say,shop);
     const count=parts.reduce((s,p)=>s+p.count,0), plain=parts.filter(p=>!p.text).reduce((s,p)=>s+p.count,0);
     let blob=null, why='';
     try{ blob=await ozonLabelsPdf(parts); }
     catch(e){ why=e.message; if(parts.length===1) blob=parts[0].blob; }   // без подписей, но файл будет
     if(blob){
       downloadBlob(blob,'этикетки_'+orderId+'.pdf');
-      markLabelsTaken(orderId);
+      markLabelsTaken(orderId,shop);
       ozonLabelState.msg=why
         ?'⚠ один файл, но без подписей: '+why
         :'✓ этикетки скачаны ('+count+' '+pkPlural(count,'коробка','коробки','коробок')+(plain?', без подписи: '+plain:'')+')';
     }else{
       // Склейка не вышла — отдаём коробки по одной, чтобы работа не встала.
       parts.forEach((p,i)=>downloadBlob(p.blob,'этикетки_'+orderId+'_'+(i+1)+'.pdf'));
-      markLabelsTaken(orderId);
+      markLabelsTaken(orderId,shop);
       ozonLabelState.msg='⚠ скачал '+parts.length+' отдельными файлами без подписей: '+why;
     }
   }catch(e){ ozonLabelState.error=e.message; ozonLabelState.msg=''; }
@@ -2463,7 +2476,10 @@ async function ozonCancelOrder(orderId){
 // Этикетки скачаны? Ozon в кабинете помечает такие заявки точкой — повторяем: точка горит,
 // пока PDF по заявке не скачан, и гаснет после первого скачивания.
 function labelsTaken(orderId){ return !!((getOzonCache().labelsAt||{})[String(orderId)]); }
-function markLabelsTaken(ids){
+function markLabelsTaken(ids,shop){
+  return inShop(shop,()=>markLabelsTakenHere(ids));
+}
+function markLabelsTakenHere(ids){
   const c=getOzonCache();
   const at={...(c.labelsAt||{})};
   (Array.isArray(ids)?ids:[ids]).forEach(id=>{ at[String(id)]=new Date().toISOString(); });
@@ -2512,10 +2528,13 @@ let ozonDraft=null; // {clusters, items, draftId, slots, days, slot, stage, busy
    одна его коробка. */
 let ozonPicked=null;
 let ozonOpenClusters=new Set();          // какие кластеры раскрыты до коробок
-const boxId=a=>String((a&&a.ts)||0);
+const boxId=(a,shop)=>String(shop||activeShopId())+'|'+String((a&&a.ts)||0);
 function allBoxIds(){
-  const adjs=getAdjs(), out=[];
-  packedByCluster().forEach(g=>g.idx.forEach(i=>{ if(adjs[i]) out.push(boxId(adjs[i])); }));
+  const out=[];
+  packedByCluster().forEach(g=>{
+    const adjs=adjsOfShop(g.shop);
+    g.idx.forEach(i=>{ if(adjs[i]) out.push(boxId(adjs[i],g.shop)); });
+  });
   return out;
 }
 function boxPicked(id){ return !ozonPicked||ozonPicked.has(id); }
@@ -2524,23 +2543,37 @@ function toggleBox(id){
   ozonPicked.has(id)?ozonPicked.delete(id):ozonPicked.add(id);
   redraw();
 }
-function clusterBoxIds(cluster){
-  const adjs=getAdjs();
-  const g=packedByCluster().find(x=>x.cluster===cluster);
-  return g?g.idx.map(i=>adjs[i]).filter(Boolean).map(boxId):[];
+/** key — «кабинет|кластер», как в packedByCluster(). */
+function clusterBoxIds(key){
+  const g=packedByCluster().find(x=>x.key===key);
+  if(!g)return [];
+  const adjs=adjsOfShop(g.shop);
+  return g.idx.map(i=>adjs[i]).filter(Boolean).map(a=>boxId(a,g.shop));
 }
-function toggleClusterOpen(cluster){
-  ozonOpenClusters.has(cluster)?ozonOpenClusters.delete(cluster):ozonOpenClusters.add(cluster);
+function toggleClusterOpen(key){
+  ozonOpenClusters.has(key)?ozonOpenClusters.delete(key):ozonOpenClusters.add(key);
   redraw();
 }
 // Тип поставки и пункт отгрузки запоминаются: обычно они одни и те же от поставки к поставке.
 const LS_OZON_SUPPLY_TYPE='ozon_supply_type', LS_OZON_DROPOFF='ozon_dropoff';
-function ozonSupplyType(){ return lsGet(LS_OZON_SUPPLY_TYPE,'CROSSDOCK')==='DIRECT'?'DIRECT':'CROSSDOCK'; }
+function ozonSupplyType(shop){ return inShop(shop,()=>lsGet(LS_OZON_SUPPLY_TYPE,'CROSSDOCK'))==='DIRECT'?'DIRECT':'CROSSDOCK'; }
 function setOzonSupplyType(t){ LS.set(LS_OZON_SUPPLY_TYPE,JSON.stringify(t)); redraw(); }
-function getOzonDropoff(){ return lsGet(LS_OZON_DROPOFF,null); }
+function getOzonDropoff(shop){ return inShop(shop,()=>lsGet(LS_OZON_DROPOFF,null)); }
 function setOzonDropoff(id){
   const p=(getOzonCache().dropoffs||[]).find(x=>String(x.id)===String(id));
   if(p){ LS.set(LS_OZON_DROPOFF,JSON.stringify(p)); ozonDropoffEdit=false; }
+  redraw();
+}
+/* Коробки обоих кабинетов мы сдаём в один и тот же ПВЗ: ездим-то мы один раз. Заводить
+   его в каждом кабинете руками незачем — id пункта у Ozon общий, переносим как есть. */
+function copyDropoffToShops(){
+  const p=getOzonDropoff();
+  if(!p)return;
+  const кому=getShops().filter(s=>s.id!==activeShopId()&&!getOzonDropoff(s.id));
+  if(!кому.length)return;
+  if(!confirm('Сдавать коробки '+(кому.length>1?'этих кабинетов':'кабинета ')
+    +кому.map(s=>'«'+s.name+'»').join(', ')+' в тот же пункт «'+p.name+'»?'))return;
+  кому.forEach(s=>inShop(s.id,()=>{ LS.set(LS_OZON_DROPOFF,JSON.stringify(p)); }));
   redraw();
 }
 let ozonDropoffQuery='', ozonDropoffEdit=false;
@@ -2568,93 +2601,83 @@ function ozonErrText(e){
   if(typeof e==='string')return e;
   return [e.message,(e.error_message&&e.error_message!=='UNSPECIFIED')?e.error_message:'',(e.error_reasons||[]).join(', ')].filter(Boolean).join(' · ');
 }
-// Упакованные отправки, сгруппированные по кластеру: кандидаты на заявку.
-/* Сколько коробок в кабинете упаковано и ждёт заявки. Нужно, чтобы со страницы отгрузки было
-   видно работу во всех кабинетах, а не только в открытом: пакуем-то мы их вместе. */
-function packedWaitingOf(id){
-  let rows=[];
-  if(id===activeShopId()) rows=getAdjs();
-  else{ try{ const v=JSON.parse(LS.getOf(LS_ADJ,id)||'[]'); if(Array.isArray(v)) rows=v; }catch(e){} }
-  let boxes=0, qty=0;
-  rows.forEach(a=>{ if(a&&adjStage(a)==='packed'&&a.cluster!==LEFTOVER_CLUSTER){ boxes++; qty+=a.qty||0; } });
-  return {boxes,qty};
-}
+// Упакованные отправки, сгруппированные по кабинету и кластеру: кандидаты на заявку.
 /* Заявку Ozon принимает только от имени одного кабинета: ключи, кластеры и слоты у них свои,
-   одной заявки на два магазина не бывает. Поэтому страница отгрузки работает в одном кабинете
-   за раз — но видно здесь все, вместе с тем, сколько в каждом ждёт, и переход в один клик. */
-function shipShopsHtml(){
+   одной заявки на два магазина не бывает. Но человеку это безразлично — коробки он упаковал
+   все сразу. Поэтому «готово к отгрузке» показывает упакованное по всем кабинетам, а кабинет
+   выбирается не человеком, а самой коробкой: заявка уходит ключом того магазина, откуда она.
+   Переключать магазин перед оформлением больше не нужно, и кабинет здесь не выбирают.
+   По кабинету осталась только таблица готовых заявок ниже — туда и ведёт этот переключатель. */
+function shipOrdersShopsHtml(){
   if(!manyShops())return '';
   const act=activeShopId();
-  return `<div class="ship-shops">
-    <span class="ship-shops-cap">заявки оформляем в кабинете</span>
-    ${getShops().map(s=>{
-      const w=packedWaitingOf(s.id), on=s.id===act;
-      const sub=w.boxes?`${w.boxes} ${pkPlural(w.boxes,'коробка','коробки','коробок')} · ${w.qty} шт`:'ничего не ждёт';
-      return `<button class="ship-shop${on?' on':''}${!on&&w.boxes?' wait':''}"${on?'':` onclick="switchShop('${escHtml(s.id)}')"`}
-        title="${on?'сейчас открыт этот кабинет':'перейти в кабинет «'+escHtml(s.name)+'» — отгрузка так и останется открытой'}"
-        >${escHtml(s.name)}<span class="ship-shop-sub">${sub}</span></button>`;
-    }).join('')}
-  </div>`;
+  return `<span style="font-family:var(--font);font-size:11px;text-transform:none;letter-spacing:0;color:var(--muted)">кабинет:
+    ${getShops().map(s=>s.id===act
+      ?`<b style="color:var(--accent);font-weight:500">${escHtml(s.name)}</b>`
+      :`<span style="color:var(--accent);cursor:pointer" onclick="switchShop('${escHtml(s.id)}')" title="показать заявки кабинета «${escHtml(s.name)}»">${escHtml(s.name)}</span>`
+    ).join(' · ')}</span>`;
 }
-/** Напоминание прямо в «Готово к отгрузке»: в другом кабинете тоже ждут коробки. */
-function shipOtherShopsHtml(){
-  if(!manyShops())return '';
-  const act=activeShopId();
-  const other=getShops().filter(s=>s.id!==act).map(s=>Object.assign({},s,packedWaitingOf(s.id))).filter(s=>s.boxes>0);
-  if(!other.length)return '';
-  return other.map(s=>`<div class="ship-other">
-    <span>📦 <b>${s.boxes} ${pkPlural(s.boxes,'коробка','коробки','коробок')}</b> · ${s.qty} шт упаковано и ждёт заявки в кабинете «${escHtml(s.name)}»</span>
-    <button class="btn sm accent" style="margin-left:auto" onclick="switchShop('${escHtml(s.id)}')">оформить там</button>
-  </div>`).join('');
-}
+/* Упакованное по всем кабинетам сразу: пакуем мы их вместе, и оформлять заявки удобнее
+   тоже из одного места. Заявку Ozon принимает только от имени одного кабинета, поэтому
+   группа — это «кабинет + кластер», а не просто кластер: ключ g.key, в нём и то и другое.
+   idx — номера строк внутри СВОЕГО кабинета, читать их нужно через inShop(g.shop, …). */
 function packedByCluster(){
-  const g={};
-  getAdjs().forEach((a,i)=>{
+  const act=activeShopId(), g={};
+  getAllAdjs().forEach(a=>{
     if(adjStage(a)!=='packed'||a.cluster===LEFTOVER_CLUSTER)return;
-    (g[a.cluster]=g[a.cluster]||{cluster:a.cluster,total:0,byArticle:{},idx:[]});
-    g[a.cluster].total+=a.qty;
-    g[a.cluster].byArticle[a.article]=(g[a.cluster].byArticle[a.article]||0)+a.qty;
-    g[a.cluster].idx.push(i);
+    const k=a._shop+'|'+a.cluster;
+    (g[k]=g[k]||{key:k,shop:a._shop,shopName:shopName(a._shop),cluster:a.cluster,total:0,byArticle:{},idx:[]});
+    g[k].total+=a.qty;
+    g[k].byArticle[a.article]=(g[k].byArticle[a.article]||0)+a.qty;
+    g[k].idx.push(a._i);
   });
-  return Object.values(g).sort((x,y)=>y.total-x.total);
+  // Открытый кабинет сверху: обычно работают в нём, а чужое идёт следом.
+  return Object.values(g).sort((x,y)=>(x.shop===act?0:1)-(y.shop===act?0:1)||y.total-x.total);
 }
+/** Строки одного кабинета — читать упакованное нужно в том кабинете, откуда коробка. */
+function adjsOfShop(shop){ return inShop(shop,getAdjs); }
 /* Единица отгрузки. По умолчанию кластер едет одной заявкой, но на пункте выдачи коробки
    одной заявки нужно пикать подряд, и если вторую не нашли — встаёт весь процесс. Поэтому
    можно отгружать каждую коробку своей заявкой: они независимы. */
 const LS_ONE_PER_BOX='ozon_one_order_per_box';
 function onePerBox(){ return LS.get(LS_ONE_PER_BOX)!=='0'; }
 function setOnePerBox(on){ try{ LS.set(LS_ONE_PER_BOX,on?'1':'0'); }catch(e){} redraw(); }
-function ozonUnits(clusters){
-  const out=[], adjs=getAdjs();
-  packedByCluster().filter(g=>clusters.includes(g.cluster)).forEach(g=>{
+/* keys — ключи групп «кабинет|кластер». У единицы отгрузки key нужен для внутреннего учёта,
+   а label — то, что человек видит: кластер, номер коробки и, когда магазинов больше одного,
+   имя кабинета (иначе две заявки в один город выглядели бы одинаково). */
+function ozonUnits(keys){
+  const out=[], many=manyShops();
+  packedByCluster().filter(g=>keys.includes(g.key)).forEach(g=>{
+    const adjs=adjsOfShop(g.shop);
     // Берём только отмеченные коробки: остальные остаются ждать следующей отгрузки.
-    const picked=g.idx.filter(i=>adjs[i]&&boxPicked(boxId(adjs[i])));
+    const picked=g.idx.filter(i=>adjs[i]&&boxPicked(boxId(adjs[i],g.shop)));
     if(!picked.length)return;
+    const name=n=>g.cluster+(n?' · коробка '+n:'')+(many?' · '+g.shopName:'');
     if(!onePerBox()){
       const byArticle={};
       picked.forEach(i=>{ const a=adjs[i]; byArticle[a.article]=(byArticle[a.article]||0)+a.qty; });
-      out.push({key:g.cluster,cluster:g.cluster,byArticle,idx:picked});
+      out.push({key:g.key,label:name(0),shop:g.shop,shopName:g.shopName,cluster:g.cluster,byArticle,idx:picked});
       return;
     }
     picked.forEach((i,n)=>{
       const a=adjs[i];
-      out.push({key:g.cluster+' · коробка '+(n+1),cluster:g.cluster,
+      out.push({key:g.key+'#'+(n+1),label:name(n+1),shop:g.shop,shopName:g.shopName,cluster:g.cluster,
         byArticle:{[a.article]:a.qty},idx:[i]});
     });
   });
   return out;
 }
-function ozonClusterId(name){
-  const c=(getOzonCache().clusters||[]).find(x=>ozonNorm(x.name)===ozonNorm(name));
+function ozonClusterId(name,shop){
+  const c=(inShop(shop,getOzonCache).clusters||[]).find(x=>ozonNorm(x.name)===ozonNorm(name));
   return c?c.id:null;
 }
 function ozonSelected(){
-  // Кластер в деле, пока в нём отмечена хоть одна коробка.
-  return packedByCluster().map(g=>g.cluster).filter(c=>clusterBoxIds(c).some(boxPicked));
+  // Группа в деле, пока в ней отмечена хоть одна коробка.
+  return packedByCluster().map(g=>g.key).filter(k=>clusterBoxIds(k).some(boxPicked));
 }
-function ozonToggleCluster(name){
+function ozonToggleCluster(key){
   if(!ozonPicked) ozonPicked=new Set(allBoxIds());
-  const ids=clusterBoxIds(name);
+  const ids=clusterBoxIds(key);
   const all=ids.every(id=>ozonPicked.has(id));
   ids.forEach(id=>all?ozonPicked.delete(id):ozonPicked.add(id));
   redraw();
@@ -2662,30 +2685,30 @@ function ozonToggleCluster(name){
 
 // Черновик одного кластера: возвращает draft_id, склад (для DIRECT), слоты и отклонённые товары.
 async function ozonMakeDraft(unit){
-  // unit — либо единица отгрузки (кластер целиком или одна коробка), либо имя кластера.
-  const grp=(unit&&typeof unit==='object')?unit:packedByCluster().find(g=>g.cluster===unit);
+  // unit — либо единица отгрузки (кластер целиком или одна коробка), либо ключ группы.
+  const grp=(unit&&typeof unit==='object')?unit:packedByCluster().find(g=>g.key===unit);
   if(!grp) throw new Error('нет упакованных отправок');
-  const cluster=grp.cluster;
-  const clusterId=ozonClusterId(cluster);
-  if(!clusterId) throw new Error('кластер не сопоставлен с Ozon');
-  const skus=getOzonCache().skus||{};
+  const cluster=grp.cluster, shop=grp.shop||activeShopId();
+  const clusterId=ozonClusterId(cluster,shop);
+  if(!clusterId) throw new Error('кластер не сопоставлен с Ozon'+(shop!==activeShopId()?' в кабинете «'+shopName(shop)+'»':''));
+  const skus=inShop(shop,getOzonCache).skus||{};
   const items=[], missing=[];
   Object.entries(grp.byArticle).forEach(([art,qty])=>{
     const s=skus[art];
     if(!s||!s.sku) missing.push(artName(art)); else items.push({sku:s.sku,quantity:qty,article:art});
   });
   if(missing.length) throw new Error('нет SKU: '+missing.join(', '));
-  const supplyType=ozonSupplyType(), dropoff=getOzonDropoff();
-  if(supplyType==='CROSSDOCK'&&!dropoff) throw new Error('не выбран пункт отгрузки');
+  const supplyType=ozonSupplyType(shop), dropoff=getOzonDropoff(shop);
+  if(supplyType==='CROSSDOCK'&&!dropoff) throw new Error('не выбран пункт отгрузки'+(shop!==activeShopId()?' в кабинете «'+shopName(shop)+'»':''));
   const cluster_info={macrolocal_cluster_id:clusterId,items:items.map(i=>({sku:i.sku,quantity:i.quantity}))};
   const res=supplyType==='CROSSDOCK'
     ? await ozonApi('/v1/draft/crossdock/create',{cluster_info,deletion_sku_mode:'PARTIAL',
-        delivery_info:{type:'DROPOFF',drop_off_warehouse:{warehouse_id:dropoff.id,warehouse_type:dropoff.type||'CROSS_DOCK'}}})
-    : await ozonApi('/v1/draft/direct/create',{cluster_info,deletion_sku_mode:'PARTIAL'});
+        delivery_info:{type:'DROPOFF',drop_off_warehouse:{warehouse_id:dropoff.id,warehouse_type:dropoff.type||'CROSS_DOCK'}}},shop)
+    : await ozonApi('/v1/draft/direct/create',{cluster_info,deletion_sku_mode:'PARTIAL'},shop);
   if(!res.draft_id) throw new Error('черновик не создан: '+(res.errors||[]).map(ozonErrText).join('; '));
   let info=null;
   for(let i=0;i<20;i++){
-    info=await ozonApi('/v2/draft/create/info',{draft_id:res.draft_id});
+    info=await ozonApi('/v2/draft/create/info',{draft_id:res.draft_id},shop);
     if(info.status==='SUCCESS'||info.status==='FAILED')break;
     await ozonSleep(2000);
   }
@@ -2708,12 +2731,12 @@ async function ozonMakeDraft(unit){
   const scw=warehouseId?{macrolocal_cluster_id:clusterId,storage_warehouse_id:warehouseId}:{macrolocal_cluster_id:clusterId};
   const day=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
   const ts=await ozonApi('/v2/draft/timeslot/info',{draft_id:res.draft_id,supply_type:supplyType,
-    date_from:day(new Date()),date_to:day(new Date(Date.now()+6*86400000)),selected_cluster_warehouses:[scw]});
+    date_from:day(new Date()),date_to:day(new Date(Date.now()+6*86400000)),selected_cluster_warehouses:[scw]},shop);
   if(ts.error_reason&&ts.error_reason!=='UNSPECIFIED') throw new Error('таймслоты: '+ts.error_reason);
   const box=((ts.result||{}).drop_off_warehouse_timeslots)||{};
   const days=(box.days||[]).map(d=>({date:d.date_in_timezone,slots:(d.timeslots||[]).map(t=>({from:t.from_in_timezone,to:t.to_in_timezone}))}))
     .filter(d=>d.slots.length);
-  return {cluster,clusterId,items,idx:grp.idx,draftId:res.draft_id,warehouseId,scw,days,rejected,tz:box.warehouse_timezone||'',supplyType};
+  return {cluster,shop,label:grp.label||cluster,clusterId,items,idx:grp.idx,draftId:res.draft_id,warehouseId,scw,days,rejected,tz:box.warehouse_timezone||'',supplyType};
 }
 
 // Общий список слотов по всем черновикам: у каждого слота помним, каким кластерам он доступен.
@@ -2740,19 +2763,20 @@ async function ozonStartDraft(){
   const clusters=units.map(u=>u.key);
   ozonDraft={clusters,units:{},stage:'draft',busy:true,errors:[],rejected:[],results:[],drafts:{},progress:''};
   units.forEach(u=>{ ozonDraft.units[u.key]=u; });
+  const lab=k=>((ozonDraft.units||{})[k]||{}).label||k;
   redraw();
   for(let i=0;i<clusters.length;i++){
     const c=clusters[i];
-    ozonDraft.progress=`черновик ${i+1} из ${clusters.length} · ${c}`;
+    ozonDraft.progress=`черновик ${i+1} из ${clusters.length} · ${lab(c)}`;
     redraw();
     try{
       const dr=await ozonMakeDraft(ozonDraft.units[c]);
       ozonDraft.drafts[c]=dr;
       if(!ozonDraft.supplyType) ozonDraft.supplyType=dr.supplyType;
       if(!ozonDraft.tz) ozonDraft.tz=dr.tz;
-      if(!dr.days.length) ozonDraft.errors.push(c+': свободных слотов на неделю нет');
+      if(!dr.days.length) ozonDraft.errors.push(lab(c)+': свободных слотов на неделю нет');
       (dr.rejected||[]).forEach(r=>ozonDraft.rejected.push(r));
-    }catch(e){ ozonDraft.errors.push(c+': '+e.message); }
+    }catch(e){ ozonDraft.errors.push(lab(c)+': '+e.message); }
   }
   const ready=Object.keys(ozonDraft.drafts);
   ozonDraft.clusters=clusters.filter(c=>ready.includes(c)); // кластеры без черновика дальше не идут
@@ -2774,23 +2798,26 @@ function ozonCancelDraft(){ ozonDraft=null; redraw(); }
 async function ozonCreateSupply(){
   const d=ozonDraft;
   if(!d||!d.slot)return;
+  const lab=k=>((d.units||{})[k]||{}).label||k;
   const plan=d.clusters.map(c=>{
-    const g=(d.units||{})[c]||packedByCluster().find(x=>x.cluster===c)||{byArticle:{},idx:[]};
-    return c+': '+Object.entries(g.byArticle).map(([a,q])=>artName(a)+' '+q).join(', ')+' ('+g.idx.length+' кор.)';
+    const g=(d.units||{})[c]||packedByCluster().find(x=>x.key===c)||{byArticle:{},idx:[]};
+    return lab(c)+': '+Object.entries(g.byArticle).map(([a,q])=>artName(a)+' '+q).join(', ')+' ('+g.idx.length+' кор.)';
   }).join('\n');
   if(!confirm('Создать '+d.clusters.length+' '+pkPlural(d.clusters.length,'заявку','заявки','заявок')+' на поставку в Ozon?\n\n'
-    +(d.supplyType==='CROSSDOCK'?'Кросс-докинг через '+((getOzonDropoff()||{}).name||''):'Прямая поставка')
+    +(d.supplyType==='CROSSDOCK'?'Кросс-докинг через '+((getOzonDropoff(((d.units||{})[d.clusters[0]]||{}).shop)||{}).name||''):'Прямая поставка')
     +'\nСлот: '+ozonWhen(d.slot.from)+' – '+ozonWhen(d.slot.to)+'\n\n'+plan
     +'\n\nСостав грузомест будет передан сразу после создания.'
     +(d.clusters.length>1?'\n\nOzon разрешает создавать не больше 2 заявок в минуту, поэтому '+d.clusters.length+' заявок займут примерно '+Math.ceil(d.clusters.length*70/60)+' мин. Не закрывай вкладку.':'')))return;
   d.stage='running'; d.busy=true; d.results=[];
   redraw();
   for(const cluster of d.clusters){
-    const r={cluster,status:'…'};
+    const r={cluster,label:lab(cluster),status:'…'};
     d.results.push(r); d.current=cluster; redraw();
     try{
       // Черновик уже создан на шаге выбора слота; если протух — делаем заново.
       const draft=(d.drafts||{})[cluster]||await ozonMakeDraft(((d.units||{})[cluster])||cluster);
+      // Кабинет единицы: его ключом создаём заявку, его отправки помечаем, его грузоместа шлём.
+      const shop=draft.shop||((d.units||{})[cluster]||{}).shop||activeShopId();
       // ищем тот же слот; если его нет — ближайший в тот же день
       // Слоты у кластеров могут не совпадать: берём точный, иначе ближайший к выбранному.
       const flat=[];
@@ -2806,32 +2833,36 @@ async function ozonCreateSupply(){
       }
       r.slot=slot;
       const res=await ozonApi('/v2/draft/supply/create',{draft_id:draft.draftId,supply_type:draft.supplyType,
-        selected_cluster_warehouses:[draft.scw],timeslot:{from_in_timezone:slot.from,to_in_timezone:slot.to}});
+        selected_cluster_warehouses:[draft.scw],timeslot:{from_in_timezone:slot.from,to_in_timezone:slot.to}},shop);
       const reasons=(res.error_reasons||[]).filter(x=>x&&x!=='UNSPECIFIED');
       if(reasons.length) throw new Error(reasons.join(', '));
       let st=null;
       for(let i=0;i<20;i++){
-        st=await ozonApi('/v2/draft/supply/create/status',{draft_id:draft.draftId});
+        st=await ozonApi('/v2/draft/supply/create/status',{draft_id:draft.draftId},shop);
         if(st.status==='SUCCESS'||st.status==='FAILED')break;
         await ozonSleep(2000);
       }
       if(!st||st.status!=='SUCCESS') throw new Error('заявка не создана: '+((st&&st.status)||'нет ответа')+' '+(((st&&st.error_reasons)||[]).filter(x=>x!=='UNSPECIFIED').join(', ')));
       r.orderId=st.order_id;
       if(!ozonSessionOrders.includes(st.order_id)) ozonSessionOrders.push(st.order_id);
-      const adjs=getAdjs();
-      draft.idx.forEach(i=>{ if(adjs[i]){
-        adjs[i].packed=true; adjs[i].sent=true; adjs[i].ozonOrderId=st.order_id;
-        if(!adjs[i].orderedAt) adjs[i].orderedAt=new Date().toISOString(); // когда оформили заявку — от неё считаем «свежесть»
-      } });
-      saveAdjs(adjs);
+      inShop(shop,()=>{
+        const adjs=getAdjs();
+        draft.idx.forEach(i=>{ if(adjs[i]){
+          adjs[i].packed=true; adjs[i].sent=true; adjs[i].ozonOrderId=st.order_id;
+          if(!adjs[i].orderedAt) adjs[i].orderedAt=new Date().toISOString(); // когда оформили заявку — от неё считаем «свежесть»
+        } });
+        saveAdjs(adjs);
+      });
       // Строки учёта — сразу при оформлении, без даты: так упакованное видно в таблице
       // в тот же момент, а дату проставит второй проход после отгрузки.
-      try{ await sheetSend(st.order_id,true); }catch(e){}
+      try{ await sheetSend(st.order_id,true,null,shop); }catch(e){}
       // грузоместа — сразу, состав известен из плана упаковки
-      const cargo=await ozonSendCargoes(st.order_id,true);
+      const cargo=await ozonSendCargoes(st.order_id,true,shop);
       r.boxes=cargo&&cargo.count; r.cargoError=cargo&&cargo.error; r.cargoNotes=(ozonCargoState&&ozonCargoState.notes)||[];
       r.rejected=(draft.rejected||[]).map(x=>x.name+' — '+x.reasons);
+      r.shop=shop;
       r.status='ok';
+      await syncShopAdjs(shop);   // свой кабинет сохранится обычным путём ниже
     }catch(e){ r.status='err'; r.error=e.message; }
     redraw();
   }
@@ -2844,6 +2875,12 @@ function ozonSupplyHtml(){
   const groups=packedByCluster();
   const d=ozonDraft, sel=ozonSelected();
   const type=ozonSupplyType(), dropoff=getOzonDropoff(), points=getOzonCache().dropoffs||[];
+  /* Тип поставки и пункт отгрузки Ozon держит по кабинету, и здесь они показаны для открытого.
+     Пока во втором кабинете их не выбрали, его заявка упадёт с понятной ошибкой — об этом
+     и предупреждаем заранее, а не в середине оформления. */
+  const needSetup=manyShops()?getShops().filter(s=>s.id!==activeShopId()
+    &&packedByCluster().some(g=>g.shop===s.id)
+    &&ozonSupplyType(s.id)==='CROSSDOCK'&&!getOzonDropoff(s.id)):[];
   const tbtn=(t,label)=>`<button class="btn ${type===t?'on':'muted'}" onclick="setOzonSupplyType('${t}')">${label}</button>`;
   const typeRow=`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 12px">
       <span class="hint">тип поставки:</span>
@@ -2852,7 +2889,7 @@ function ozonSupplyHtml(){
         <input type="checkbox" ${onePerBox()?'checked':''} onchange="setOnePerBox(this.checked)">
         <span class="tgl-track"><span class="tgl-knob"></span></span>
         <span class="tgl-text">каждая коробка — своя заявка</span></label>
-      ${type==='CROSSDOCK'?`<span class="hint" style="margin-left:6px">пункт отгрузки:</span>
+      ${type==='CROSSDOCK'?`<span class="hint" style="margin-left:6px">пункт отгрузки${manyShops()?' · '+escHtml(activeShop().name):''}:</span>
         ${dropoff&&!ozonDropoffEdit
           ?`<span style="font-size:12px;color:var(--green)">${escHtml(dropoff.name)}</span>
             <span style="font-size:12px;color:var(--accent);cursor:pointer" onclick="toggleDropoffEdit()">сменить</span>`
@@ -2865,6 +2902,10 @@ function ozonSupplyHtml(){
         <button class="btn sm ${dropoff&&String(dropoff.id)===String(p.id)?'green':'accent'}" style="margin-left:auto" onclick="setOzonDropoff(${p.id})">${dropoff&&String(dropoff.id)===String(p.id)?'выбран':'выбрать'}</button>
       </div>`).join('')}</div>`:''}`;
 
+  const setupWarn=needSetup.length
+    ?`<div class="alert amber">В ${needSetup.length>1?'кабинетах':'кабинете'} ${needSetup.map(s=>'«'+escHtml(s.name)+'»').join(', ')} не выбран пункт отгрузки — ${needSetup.length>1?'их':'его'} коробки заявкой не оформятся.
+       ${dropoff?`<span style="color:var(--accent);cursor:pointer" onclick="copyDropoffToShops()">поставить тот же: ${escHtml(dropoff.name)}</span>`
+         :`<span style="color:var(--accent);cursor:pointer" onclick="switchShop('${escHtml((needSetup[0]||{}).id||'')}')">открыть кабинет и выбрать</span>`}</div>`:'';
   const errs=d&&d.errors.length
     ?`<div class="alert red">${d.errors.map(escHtml).join('<br>')}</div>`:'';
   const rejected=d&&(d.rejected||[]).length
@@ -2872,8 +2913,10 @@ function ozonSupplyHtml(){
 
   let wizard='';
   if(d){
+    // В мастере ключ единицы нигде не показываем: у человека на экране кластер, коробка и кабинет.
+    const lab=k=>((d.units||{})[k]||{}).label||k;
     const head=`<div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:8px">
-        <b style="font-size:13px">${d.clusters.length>1?'Заявки · '+d.clusters.map(escHtml).join(' · '):'Заявка · '+escHtml(d.clusters[0])}</b>
+        <b style="font-size:13px">${d.clusters.length>1?'Заявки · '+d.clusters.map(k=>escHtml(lab(k))).join(' · '):'Заявка · '+escHtml(lab(d.clusters[0]))}</b>
         <button class="btn sm muted" onclick="ozonCancelDraft()">закрыть</button></div>`;
     let inner='';
     if(d.stage==='draft'&&d.busy){
@@ -2889,14 +2932,14 @@ function ozonSupplyHtml(){
             <span style="color:var(--muted)">· ${day.slots.length} ${pkPlural(day.slots.length,'слот','слота','слотов')}</span></div>
           <div style="display:flex;gap:6px;flex-wrap:wrap">${day.slots.map((s,si)=>{
             const n=(s.have||[]).length, all=n>=total;
-            const miss=d.clusters.filter(c=>!(s.have||[]).includes(c));
+            const miss=d.clusters.filter(c=>!(s.have||[]).includes(c)).map(lab);
             return `<button class="btn sm${all?'':' amber'}" title="${all?'доступен всем кластерам':'нет у: '+escHtml(miss.join(', '))+' — они поедут в ближайший свободный'}" onclick="ozonPickSlot(${di},${si})">${hhmm(s.from)}–${hhmm(s.to)}${all||total<2?'':` <span style="opacity:0.7">${n}/${total}</span>`}</button>`;
           }).join('')}</div>
         </div>`).join('')||'<span class="hint">слотов нет</span>'}`;
     }else if(d.stage==='confirm'){
       inner=`<div style="font-size:12px;line-height:1.7">
           слот: <b>${ozonWhen(d.slot.from)} – ${ozonWhen(d.slot.to)}</b><br>
-          заявок: <b>${d.clusters.length}</b> · ${d.clusters.map(escHtml).join(', ')}</div>
+          заявок: <b>${d.clusters.length}</b> · ${d.clusters.map(k=>escHtml(lab(k))).join(', ')}</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
           <button class="btn green" onclick="ozonCreateSupply()">создать ${d.clusters.length>1?d.clusters.length+' заявки':'заявку'} в Ozon</button>
           <button class="btn muted" onclick="ozonDraft.stage='slots';redraw()">← другой слот</button></div>`;
@@ -2905,7 +2948,7 @@ function ozonSupplyHtml(){
       <div style="font-size:12px;line-height:1.8">
         ${(d.results||[]).map(r=>`<div>
           ${r.status==='ok'?'<span style="color:var(--green)">✓</span>':r.status==='err'?'<span style="color:var(--red)">✕</span>':'<span style="color:var(--accent)">…</span>'}
-          <b>${escHtml(r.cluster)}</b>
+          <b>${escHtml(r.label||lab(r.cluster))}</b>
           ${r.orderId?` · заявка ${escHtml(r.orderId)}`:''}
           ${r.boxes?` · ${r.boxes} ${pkPlural(r.boxes,'коробка','коробки','коробок')}`:''}
           ${r.slotShifted&&r.slot?`<span style="color:var(--amber)"> · слот перенесён на ${ozonWhen(r.slot.from)} — выбранного у этого кластера не было</span>`:''}
@@ -2913,7 +2956,7 @@ function ozonSupplyHtml(){
           ${r.error?`<span style="color:var(--red)"> · ${escHtml(r.error)}</span>`:''}
           ${(r.rejected||[]).length?`<span style="color:var(--amber)"> · не вошло: ${r.rejected.map(escHtml).join('; ')}</span>`:''}
           ${(r.cargoNotes||[]).length?`<span style="color:var(--amber)"> · ${r.cargoNotes.map(escHtml).join('; ')}</span>`:''}
-          ${r.orderId?` <button class="btn sm accent" onclick="ozonLabels('${r.orderId}')">этикетки PDF</button>`:''}
+          ${r.orderId?` <button class="btn sm accent" onclick="ozonLabels('${r.orderId}'${r.shop?`,'${escHtml(r.shop)}'`:''})">этикетки PDF</button>`:''}
         </div>`).join('')}</div>
 `;
     }else{
@@ -2922,19 +2965,25 @@ function ozonSupplyHtml(){
     wizard=`<div class="block" style="padding:1rem;margin:0 0 12px;border-color:var(--accent)">${head}${rejected}${errs}${inner}</div>`;
   }
 
-  const adjsAll=getAdjs();
+  const many=manyShops();
+  let lastShop=null;
   const rows=groups.map(g=>{
-    const cid=ozonClusterId(g.cluster);
-    const ids=clusterBoxIds(g.cluster);
+    const adjsAll=adjsOfShop(g.shop);
+    const cid=ozonClusterId(g.cluster,g.shop);
+    const ids=clusterBoxIds(g.key);
     const onCount=ids.filter(boxPicked).length;
     const on=onCount>0;
     const part=onCount>0&&onCount<ids.length;
-    const open=ozonOpenClusters.has(g.cluster);
+    const open=ozonOpenClusters.has(g.key);
     const items=Object.entries(g.byArticle).map(([a,q])=>escHtml(artName(a))+' '+q).join(' · ');
+    // Шапка кабинета — только там, где он меняется: иначе она шумела бы в каждой строке.
+    const cab=(many&&g.shop!==lastShop)
+      ?`<div class="ship-cab"><b>${escHtml(g.shopName)}</b><span class="ship-cab-line"></span></div>`:'';
+    lastShop=g.shop;
     // Коробки показываем по требованию: обычно нужен весь кластер, но иногда — только часть.
     const boxRows=open?g.idx.map((i,n)=>{
       const a=adjsAll[i]; if(!a)return '';
-      const id=boxId(a);
+      const id=boxId(a,g.shop);
       return `<label class="pick-row" style="margin-left:26px">
         <input type="checkbox" ${boxPicked(id)?'checked':''} onchange="toggleBox('${escHtml(id)}')">
         <span style="font-size:13px">коробка ${n+1}</span>
@@ -2942,19 +2991,19 @@ function ozonSupplyHtml(){
       </label>`;
     }).join(''):'';
     // Записать в таблицу можно и не создавая заявку: иногда коробки стоят упакованными день-два.
-    const st=sheetPackState&&sheetPackState.cluster===g.cluster?sheetPackState:null;
-    const sent=getAdjs().filter((a,i)=>g.idx.includes(i)).some(a=>a.sheetPackedAt);
+    const st=sheetPackState&&sheetPackState.cluster===g.key?sheetPackState:null;
+    const sent=adjsAll.filter((a,i)=>g.idx.includes(i)).some(a=>a.sheetPackedAt);
     const tbl=getSheetCfg()
       ? (st&&st.busy?`<span class="pick-sub" style="color:var(--accent)">${escHtml(st.msg)}</span>`
         : st&&st.error?`<span class="pick-sub" style="color:var(--red)" title="${escHtml(st.error)}">не вышло</span>`
         : st&&st.msg?`<span class="pick-sub" style="color:var(--green)">${escHtml(st.msg)}</span>`
-        : `<button class="btn sm ${sent?'green':'muted'}" title="${sent?'уже записано — можно записать ещё раз':'записать коробки в таблицу учёта, не создавая заявку'}" onclick="event.preventDefault();sheetSendPacked(&quot;${escHtml(g.cluster)}&quot;)">${sent?'✓ в таблице':'в таблицу'}</button>`)
+        : `<button class="btn sm ${sent?'green':'muted'}" title="${sent?'уже записано — можно записать ещё раз':'записать коробки в таблицу учёта, не создавая заявку'}" onclick="event.preventDefault();sheetSendPacked(&quot;${escHtml(g.key)}&quot;)">${sent?'✓ в таблице':'в таблицу'}</button>`)
       : '';
-    return `<label class="pick-row">
-        <input type="checkbox" ${on?'checked':''} onchange="ozonToggleCluster(&quot;${escHtml(g.cluster)}&quot;)">
+    return cab+`<label class="pick-row">
+        <input type="checkbox" ${on?'checked':''} onchange="ozonToggleCluster(&quot;${escHtml(g.key)}&quot;)">
         <b>${escHtml(g.cluster)}</b> <span class="pick-qty">${part?onCount+' из '+ids.length+' кор · ':''}${g.total} шт</span>
-        <span class="pick-sub">${items}</span>${cid?'':'<span style="color:var(--amber);font-size:12px">кластер не сопоставлен</span>'}
-        <span class="pick-sub" style="color:var(--accent);cursor:pointer" onclick="event.preventDefault();toggleClusterOpen(&quot;${escHtml(g.cluster)}&quot;)">${open?'свернуть':'коробки по одной'} (${ids.length})</span>
+        <span class="pick-sub">${items}</span>${cid?'':`<span style="color:var(--amber);font-size:12px">кластер не сопоставлен${many?' в «'+escHtml(g.shopName)+'»':''}</span>`}
+        <span class="pick-sub" style="color:var(--accent);cursor:pointer" onclick="event.preventDefault();toggleClusterOpen(&quot;${escHtml(g.key)}&quot;)">${open?'свернуть':'коробки по одной'} (${ids.length})</span>
         <span style="margin-left:auto">${tbl}</span>
     </label>${boxRows}`;
   }).join('');
@@ -2963,9 +3012,9 @@ function ozonSupplyHtml(){
       <b>Готово к отгрузке</b>
       <span class="blk-sub">упаковано и ждёт заявки</span></div>
     ${typeRow}
+    ${setupWarn}
     ${wizard}
     ${rows||'<div class="hint" style="padding:4px 0">нет упакованных отправок — отметь их значком 📦 в списке отправок</div>'}
-    ${shipOtherShopsHtml()}
     ${groups.length&&(!d||d.stage==='done')?`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px">
       <button class="btn primary" onclick="ozonStartDraft()">создать ${sel.length>1?sel.length+' заявки одним слотом':'заявку'}</button>
       ${getSheetCfg()?`<button class="btn" title="записать отмеченные кластеры в таблицу учёта, не создавая заявки" onclick="sheetSendPackedPicked()">▤ в таблицу без заявки · ${sel.length} ${pkPlural(sel.length,'кластер','кластера','кластеров')}</button>`:''}
@@ -3574,7 +3623,7 @@ function ozonKeysSettingsHtml(){
   const clusterRows=dashClusters.map(c=>{
     const m=clusters.find(x=>ozonNorm(x.name)===ozonNorm(c));
     return `<div style="font-family:var(--font);font-size:12px;padding:3px 0;border-bottom:1px solid var(--border)">
-      ${escHtml(c)} <span style="color:${m?'var(--green)':'var(--amber)'}">${m?'→ id '+m.id+' · складов: '+m.warehouses.length:'→ не найден у Ozon'}</span></div>`;
+      ${escHtml(c)} <span style="color:${m?'var(--green)':'var(--amber)'}">${m?'→ id '+m.id+' · складов: '+((m.warehouses||[]).length):'→ не найден у Ozon'}</span></div>`;
   }).join('');
   const skuRows=ALL_ARTICLES.map(a=>{
     const s=skus[a];
@@ -3713,7 +3762,7 @@ function ozonPanelHtml(){
     body=`${errs}${keyWarn}
       ${supply?`<div class="block" style="padding:0.9rem 1.25rem">${supply}</div>`:''}
       <div class="section-label" style="margin-top:1.4rem;display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap">
-        <span>Заявки в Ozon</span>
+        <span>Заявки в Ozon ${shipOrdersShopsHtml()}</span>
         <span style="font-size:11px;text-transform:none;letter-spacing:0;color:var(--muted)">${ordersAll?'все · '+orders.length
           :'готовы к отгрузке · '+shownOrders.length+(filling?` <span style="color:var(--amber)">· ещё ${filling} в заполнении</span>`:'')}
           <span style="color:var(--accent);cursor:pointer;margin-left:8px" onclick="toggleAllOrders()">${ordersAll?'только готовые':'показать все'}</span></span></div>
@@ -5263,6 +5312,25 @@ function cloudPickShop(rec){
   const out={...rec};
   CLOUD_SHOP_FIELDS.forEach(f=>{ if(mine[f]!==undefined) out[f]=mine[f]; else delete out[f]; });
   return out;
+}
+/* Заявки теперь оформляются сразу по всем кабинетам, а полное сохранение чужой кабинет
+   писать не может: rawData и продажи в памяти принадлежат открытому магазину (см. shopOverride).
+   Поэтому для чужого пишем в облако ровно одно поле — отправки. Без этого отметка «заявка
+   оформлена» осталась бы только в этом браузере, и на другом устройстве коробку оформили бы
+   второй раз. */
+async function syncShopAdjs(shop){
+  if(!shop||shop===activeShopId())return;    // свой кабинет уходит обычным сохранением
+  if(!getSheetCfg())return;
+  try{
+    const existing=(await driveState('get')).data||{};
+    const record={...existing};
+    const adjs=adjsOfShop(shop), at=new Date().toISOString();
+    if(shop===MAIN_SHOP) record.adjustments=adjs;
+    else record.shops={...(record.shops||{}),[shop]:{...((record.shops||{})[shop]||{}),adjustments:adjs}};
+    record.shopSavedAt={...(record.shopSavedAt||{}),[shop]:at};
+    await driveState('put',record);
+    inShop(shop,()=>{ try{ LS.set('ozon_local_saved_at',at); }catch(e){} });
+  }catch(e){ cloudDiag('не вышло синхронизировать кабинет '+shopName(shop)+': '+e.message); }
 }
 async function saveToCloud(){
   if(!getSheetCfg())return; // синхронизация не настроена — работаем только локально
@@ -7625,7 +7693,6 @@ function render(data){
   <div class="boxes-grid">${boxCardsHtml}</div>`;
   html+=transportBoxesHtml();
   html+='</div><div class="dash-view" data-view="ship">';
-  html+=shipShopsHtml();
   html+=ozonPanelHtml();
 
   // Heatmap
