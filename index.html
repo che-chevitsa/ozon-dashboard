@@ -86,16 +86,8 @@ window.ensureXLSX=function(){
    исчезает, ширина окна прыгает на 15px, и центрированный контейнер уезжает вбок. */
 html{scrollbar-gutter:stable;}
 body{background:var(--bg);color:var(--text);font-family:var(--font);font-size:14px;min-height:100vh;}
-/* Меню шапки: редкие действия прячем, чтобы в строке остались период и обновление */
-.hmenu{position:relative;}
-.hmenu-btn{font-size:16px;line-height:1;padding:4px 10px;}
-.hmenu-pop{display:none;position:absolute;right:0;top:calc(100% + 6px);z-index:60;min-width:230px;
-  background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:6px;box-shadow:0 8px 28px rgba(0,0,0,0.12);}
-.hmenu-pop.open{display:block;}
-.hmenu-pop button{display:block;width:100%;text-align:left;background:none;border:none;color:var(--text);
-  font-family:var(--font);font-size:13px;padding:8px 10px;border-radius:7px;cursor:pointer;}
-.hmenu-pop button:hover{background:var(--bg3);}
-.hmenu-foot{font-family:var(--mono);font-size:11px;color:var(--muted);padding:6px 10px 2px;border-top:1px solid var(--border);margin-top:4px;}
+/* Дата загруженного файла — статус, а не действие: стоит рядом с кнопкой «↑ файл», а не в меню */
+.file-date{font-family:var(--mono);font-size:11px;color:var(--muted);align-self:center;}
 .container{max-width:1200px;margin:0 auto;padding:2rem 1.5rem;}
 header{display:flex;align-items:center;gap:10px;margin-bottom:2rem;border-bottom:1px solid var(--border);padding-bottom:1rem;flex-wrap:nowrap;white-space:nowrap;min-height:51px;}
 h1{font-family:var(--mono);font-size:18px;font-weight:600;letter-spacing:-0.02em;}
@@ -396,7 +388,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   .sug-btn{font-size:11px;padding:4px 9px;}   /* пальцем — по кнопке, а не мимо */
   /* На телефоне шапка в два ряда: сверху название и меню, снизу период и обновление */
   .header-right{margin-left:0;width:100%;flex-wrap:wrap;gap:6px;order:3;}
-  .hmenu{order:2;margin-left:auto;}
+  .theme-btn{order:2;margin-left:auto;}
   /* На узком экране строка отправки переносится, а выпадающий список не вылезает за край */
   .adj-board{grid-template-columns:1fr;gap:10px;}
   .adj-col+.adj-col{border-left:none;padding-left:0;border-top:1px solid var(--border);padding-top:10px;}
@@ -404,8 +396,9 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   .adj-item select{max-width:120px;}
   .adj-spacer{margin-left:0;}
   .period-tabs{order:-1;}
+  .main-tabs{flex-wrap:wrap;gap:0 2px;}
+  .main-tab{padding:9px 12px;}
   .reset-btn{font-size:11px;padding:4px 10px;}
-  #cloud-status{font-size:11px;}
   .cards{grid-template-columns:1fr;}
   .card-value{font-size:22px;}
   .boxes-grid{grid-template-columns:1fr;}
@@ -495,7 +488,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   <header>
     <h1>supply.dashboard</h1>
     <span class="tag">ozon FBO/FBS</span>
-    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.233</span>
+    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.235</span>
     <span id="shop-wrap"></span>
     <div class="header-right" id="reset-wrap" style="display:none">
       <div class="period-tabs">
@@ -506,16 +499,9 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
       </div>
       <button class="reset-btn" id="stocks-btn" onclick="ozonLoadStocks()" title="Взять остатки и продажи прямо из Ozon вместо выгрузки файла">⟳ обновить</button>
       <button class="reset-btn" onclick="resetDashboard()" title="Загрузить свежую выгрузку: Аналитика → Планирование поставок → Доступность товаров">↑ файл</button>
+      <span id="file-date" class="file-date"></span>
     </div>
     <button class="theme-btn" onclick="toggleTheme()" id="theme-btn" title="Переключить тему">☀</button>
-    <div class="hmenu">
-      <button class="theme-btn hmenu-btn" onclick="toggleHeaderMenu(event)" title="ещё">⋯</button>
-      <div class="hmenu-pop" id="hmenu-pop">
-        <button onclick="switchMainTab('settings');closeHeaderMenu()" title="Ключи, таблица, копии, коробки и сроки — всё в одном месте">⚙ Настройки</button>
-        <button onclick="togglePackRules();closeHeaderMenu()">📦 Коробки и укладки</button>
-        <div class="hmenu-foot"><span id="file-date"></span></div>
-      </div>
-    </div>
   </header>
 
   <dialog id="autoplan-dlg" style="width:min(760px,94vw);max-height:90vh;margin:auto;border:1px solid var(--border);border-radius:14px;padding:0;background:var(--bg2);color:var(--text);overflow:hidden">
@@ -5064,7 +5050,11 @@ function transportBoxesHtml(){
       <div class="box-actions" style="margin-top:8px"><button class="box-btn" onclick="editTbox('${b.id}','add')">+ пришло</button></div>
     </div>`;
   }).join('');
-  return `<div class="section-label" style="margin-top:2rem">Транспортные коробки</div><div class="boxes-grid">${cards}</div>`;
+  // Конструктор зовут прямо отсюда: коробку заводят, когда смотрят на коробки, а не в настройках.
+  return `<div class="section-label" style="margin-top:2rem;display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap">
+      <span>Транспортные коробки</span>
+      <span style="font-family:var(--font);font-size:12px;text-transform:none;letter-spacing:0;color:var(--accent);cursor:pointer" onclick="togglePackRules()">настроить коробки и укладки</span>
+    </div><div class="boxes-grid">${cards}</div>`;
 }
 const CLUSTER_GROUPS=[
   {name:'Центр',         clusters:['Москва, МО и Дальние регионы','Ярославль','Тверь','Воронеж','Саратов']},
@@ -7903,14 +7893,6 @@ function buildSnapshot(){
 
 // THEME
 const LS_THEME='ozon_theme';
-function toggleHeaderMenu(e){
-  e.stopPropagation();
-  const p=document.getElementById('hmenu-pop');
-  if(p) p.classList.toggle('open');
-}
-function closeHeaderMenu(){ const p=document.getElementById('hmenu-pop'); if(p) p.classList.remove('open'); }
-document.addEventListener('click',e=>{ const p=document.getElementById('hmenu-pop');
-  if(p&&p.classList.contains('open')&&!p.contains(e.target)) p.classList.remove('open'); });
 function toggleTheme(){
   const isLight=document.documentElement.getAttribute('data-theme')==='light';
   const newTheme=isLight?'dark':'light';
