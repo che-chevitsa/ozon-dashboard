@@ -91,6 +91,7 @@ body{background:var(--bg);color:var(--text);font-family:var(--font);font-size:14
 #gear-btn.on{color:var(--accent);border-color:var(--accent);}
 /* Настройки живут списком: в шапке — оглавление со статусами, клик уводит в сам раздел. */
 .gmenu{position:relative;}
+.gmenu-btn{font-size:16px;line-height:1;padding:4px 10px;}
 .gmenu-pop{display:none;position:absolute;right:0;top:calc(100% + 6px);z-index:60;min-width:260px;
   background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:6px;box-shadow:0 8px 28px rgba(0,0,0,0.12);}
 .gmenu-pop.open{display:block;}
@@ -499,7 +500,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   <header>
     <h1>supply.dashboard</h1>
     <span class="tag">ozon FBO/FBS</span>
-    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.239</span>
+    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.240</span>
     <span id="shop-wrap"></span>
     <div class="header-right" id="reset-wrap" style="display:none">
       <div class="period-tabs">
@@ -514,7 +515,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
     </div>
     <button class="theme-btn" onclick="toggleTheme()" id="theme-btn" title="Переключить тему">☀</button>
     <div class="gmenu">
-      <button class="theme-btn" onclick="toggleGearMenu(event)" id="gear-btn" title="Настройки: кабинеты, интеграции, коробки, сроки, копии">⚙</button>
+      <button class="theme-btn gmenu-btn" onclick="toggleGearMenu(event)" id="gear-btn" title="ещё: магазины, коробки и укладки, интеграции">⋯</button>
       <div class="gmenu-pop" id="gear-pop"></div>
     </div>
   </header>
@@ -3587,7 +3588,7 @@ function settingsViewHtml(section){
     <div class="block" style="padding:0.9rem 1.25rem">${body}</div>`;
   const back=`<div class="section-label" style="margin-top:0;display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap">
       <span style="color:var(--accent);cursor:pointer" onclick="closeSettings()">← назад к работе</span>
-      <span style="font-family:var(--font);font-size:12px;text-transform:none;letter-spacing:0;color:var(--muted)">другие разделы — в шестерёнке ⚙ наверху</span></div>`;
+      <span style="font-family:var(--font);font-size:12px;text-transform:none;letter-spacing:0;color:var(--muted)">другие разделы — в меню ⋯ наверху</span></div>`;
   // Всё, что связывает дашборд с внешним миром и хранит его данные: ключ Ozon, таблица учёта,
   // копия состояния на Диске и файл резервной копии. Приходишь сюда с одним вопросом — всё ли цело.
   return back
@@ -8008,7 +8009,7 @@ function gearMenuHtml(){
     bak?'копия '+ozonWhen(bak):'копий нет'].join(' · ');
   return item('shops','🏪 Магазины', shops.length>1?escHtml(shops.map(s=>s.name).join(' · ')):'один магазин')
     + item('boxes','📦 Коробки, укладки, сроки', changed?'сроки изменились у '+changed:'тара, схемы укладки и сроки доставки', !!changed)
-    + item('integrations','⚙ Интеграции', инт, !keys||!getSheetCfg()||!bak);
+    + item('integrations','🔌 Интеграции', инт, !keys||!getSheetCfg()||!bak);
 }
 function renderGearMenu(){ const p=document.getElementById('gear-pop'); if(p) p.innerHTML=gearMenuHtml(); }
 function toggleGearMenu(e){
