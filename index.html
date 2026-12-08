@@ -88,6 +88,16 @@ html{scrollbar-gutter:stable;}
 body{background:var(--bg);color:var(--text);font-family:var(--font);font-size:14px;min-height:100vh;}
 /* Дата загруженного файла — статус, а не действие: стоит рядом с кнопкой «↑ файл», а не в меню */
 .file-date{font-family:var(--mono);font-size:11px;color:var(--muted);align-self:center;}
+#gear-btn.on{color:var(--accent);border-color:var(--accent);}
+/* Настройки живут списком: в шапке — оглавление со статусами, клик уводит в сам раздел. */
+.gmenu{position:relative;}
+.gmenu-pop{display:none;position:absolute;right:0;top:calc(100% + 6px);z-index:60;min-width:260px;
+  background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:6px;box-shadow:0 8px 28px rgba(0,0,0,0.12);}
+.gmenu-pop.open{display:block;}
+.gmenu-pop button{display:block;width:100%;text-align:left;background:none;border:none;color:var(--text);
+  font-family:var(--font);font-size:13px;padding:8px 10px;border-radius:7px;cursor:pointer;}
+.gmenu-pop button:hover{background:var(--bg3);}
+.gmenu-sub{display:block;font-size:11px;color:var(--muted);margin-top:2px;}
 .container{max-width:1200px;margin:0 auto;padding:2rem 1.5rem;}
 header{display:flex;align-items:center;gap:10px;margin-bottom:2rem;border-bottom:1px solid var(--border);padding-bottom:1rem;flex-wrap:nowrap;white-space:nowrap;min-height:51px;}
 h1{font-family:var(--mono);font-size:18px;font-weight:600;letter-spacing:-0.02em;}
@@ -388,7 +398,8 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   .sug-btn{font-size:11px;padding:4px 9px;}   /* пальцем — по кнопке, а не мимо */
   /* На телефоне шапка в два ряда: сверху название и меню, снизу период и обновление */
   .header-right{margin-left:0;width:100%;flex-wrap:wrap;gap:6px;order:3;}
-  .theme-btn{order:2;margin-left:auto;}
+  #theme-btn{order:2;margin-left:auto;}
+  #gear-btn{order:2;}
   /* На узком экране строка отправки переносится, а выпадающий список не вылезает за край */
   .adj-board{grid-template-columns:1fr;gap:10px;}
   .adj-col+.adj-col{border-left:none;padding-left:0;border-top:1px solid var(--border);padding-top:10px;}
@@ -488,7 +499,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   <header>
     <h1>supply.dashboard</h1>
     <span class="tag">ozon FBO/FBS</span>
-    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.235</span>
+    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.239</span>
     <span id="shop-wrap"></span>
     <div class="header-right" id="reset-wrap" style="display:none">
       <div class="period-tabs">
@@ -502,6 +513,10 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
       <span id="file-date" class="file-date"></span>
     </div>
     <button class="theme-btn" onclick="toggleTheme()" id="theme-btn" title="Переключить тему">☀</button>
+    <div class="gmenu">
+      <button class="theme-btn" onclick="toggleGearMenu(event)" id="gear-btn" title="Настройки: кабинеты, интеграции, коробки, сроки, копии">⚙</button>
+      <div class="gmenu-pop" id="gear-pop"></div>
+    </div>
   </header>
 
   <dialog id="autoplan-dlg" style="width:min(760px,94vw);max-height:90vh;margin:auto;border:1px solid var(--border);border-radius:14px;padding:0;background:var(--bg2);color:var(--text);overflow:hidden">
@@ -522,7 +537,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   </dialog>
   <dialog id="pack-ctor-dlg" style="width:min(900px,94vw);max-height:90vh;margin:auto;border:1px solid var(--border);border-radius:14px;padding:0;background:var(--bg2);color:var(--text);overflow:hidden">
     <div style="display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--border)">
-      <b style="font-size:15px">Вместимость коробок</b>
+      <b style="font-size:15px">Коробки, укладки, сроки</b>
       <button onclick="closePackCtor()" style="margin-left:auto;background:none;border:none;color:var(--muted);font-size:20px;cursor:pointer;line-height:1">✕</button>
     </div>
     <div id="pack-ctor-body" style="padding:14px 18px 18px;overflow:auto;max-height:calc(90vh - 56px)"></div>
@@ -532,7 +547,6 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
     <button class="main-tab" id="mtab-pack" onclick="switchView('pack')">Упаковка</button>
     <button class="main-tab" id="mtab-ship" onclick="switchView('ship')">Отгрузка</button>
     <button class="main-tab" id="mtab-sales" onclick="switchMainTab('sales')">Продажи</button>
-    <button class="main-tab" id="mtab-settings" onclick="switchMainTab('settings')">⚙ Настройки</button>
   </div>
 
 
@@ -3567,41 +3581,19 @@ function ozonKeysSettingsHtml(){
    Рабочие переключатели (горизонт, темп продаж, фильтр товаров) сюда не переезжают — за ними
    посреди работы не набегаешься. Вкладка живёт отдельно от #dashboard: восстановление из копии
    должно открываться и тогда, когда файл ещё не загружен и дашборда на экране нет. */
-function settingsViewHtml(){
+function settingsViewHtml(section){
+  const only=section||settingsSection;
   const sec=(title,body,sub)=>`<div class="section-label" style="margin-top:1.6rem">${title}${sub?` <span style="font-family:var(--font);font-size:11px;text-transform:none;letter-spacing:0;color:var(--muted)">${sub}</span>`:''}</div>
     <div class="block" style="padding:0.9rem 1.25rem">${body}</div>`;
-  const shops=getShops();
-  return sec('🏪 Магазины',
-      `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-        <button class="btn accent" onclick="openShops()">настроить кабинеты</button>
-        <span style="font-family:var(--font);font-size:12px;color:var(--muted)">${shops.length>1?escHtml(shops.map(s=>s.name).join(' · ')):'один магазин'}</span>
-        <span id="shops-note" style="display:none"></span>
-      </div>
-      <div style="font-size:11px;color:var(--muted);margin-top:8px;line-height:1.5">У каждого кабинета свои ключи Ozon, остатки, продажи и заявки. Склад, коробки и укладки общие.</div>`)
-    + sec('Интеграции', integrationsHtml(), 'что подключено и живо ли оно')
-    + sec('📦 Коробки и укладки',
-      `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-        <button class="btn accent" onclick="togglePackRules()">открыть конструктор</button>
-        <span style="font-family:var(--font);font-size:12px;color:var(--muted)">типы коробок и схемы укладки</span>
-      </div>`)
-    + sec('Сроки доставки до кластеров', leadBlockHtml().replace('style="margin-top:12px"','style="margin-top:0"')
-      .replace('color:var(--muted)">Сроки доставки до кластеров','color:var(--muted)">показать таблицу сроков'), 'через сколько дней коробка доедет — считается в планировании')
+  const back=`<div class="section-label" style="margin-top:0;display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap">
+      <span style="color:var(--accent);cursor:pointer" onclick="closeSettings()">← назад к работе</span>
+      <span style="font-family:var(--font);font-size:12px;text-transform:none;letter-spacing:0;color:var(--muted)">другие разделы — в шестерёнке ⚙ наверху</span></div>`;
+  // Всё, что связывает дашборд с внешним миром и хранит его данные: ключ Ozon, таблица учёта,
+  // копия состояния на Диске и файл резервной копии. Приходишь сюда с одним вопросом — всё ли цело.
+  return back
+    + sec('Ozon API', ozonKeysSettingsHtml(), 'ключ, роли и справочники')
+    + sec('▤ Google Таблица', sheetCfgHtml()+cloudWhereHtml(), 'учёт отгрузок и копия состояния на Диске')
     + sec('💾 Резервные копии', storageBlockHtml().replace('margin-top:14px;padding-top:12px;border-top:1px solid var(--border)','margin-top:0'), 'единственный путь назад, если браузер вычистит хранилище');
-}
-/* Оба подключения в одной карточке: приходишь сюда с вопросом «что подключено и работает ли»,
-   и ответ должен быть один, а не два раздела подряд с одинаковой начинкой. */
-function integrationsHtml(){
-  const keys=getOzonKeys(), cache=getOzonCache(), sheet=!!getSheetCfg();
-  const head=(name,on,note)=>`<div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin-bottom:8px">
-      <b style="font-size:13px">${name}</b>
-      <span style="font-family:var(--font);font-size:12px;color:${on?'var(--green)':'var(--amber)'}">${on?'подключено':'не подключено'}</span>
-      ${note?`<span style="font-family:var(--font);font-size:12px;color:var(--muted)">${note}</span>`:''}</div>`;
-  return head('Ozon API', !!keys, keys&&cache.keyExpiresAt?'ключ действует до '+ozonWhen(cache.keyExpiresAt):'')
-    + ozonKeysSettingsHtml()
-    + `<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">`
-    + head('Google Таблица', sheet, sheet?'учёт отгрузок и копия состояния на Диске':'')
-    + sheetCfgHtml()+cloudWhereHtml()
-    + `</div>`;
 }
 function renderSettings(){
   const el=document.getElementById('settings-section');
@@ -3725,7 +3717,7 @@ function ozonPanelHtml(){
 
 /* Сроки доставки видно и можно поправить: Ozon иногда везёт не так, как обычно, а ещё
    бывают кластеры, куда мы ещё не возили — там стоит оценка по зоне. */
-function leadBlockHtml(){
+function leadBlockHtml(flat){
   const data=getLeadData();
   // Показываем все кластеры, которые встречаются в данных, плюс те, по которым есть история.
   const fromData=[...new Set((rawData||[]).map(r=>r.cluster))];
@@ -3755,7 +3747,9 @@ function leadBlockHtml(){
   }).join('');
   const scanAt=Number(LS.get(LS_LEAD_SCAN)||0);
   const changed=leadTrendCount(all);
-  return `<details style="margin-top:12px"><summary style="cursor:pointer;font-size:12px;color:var(--muted)">Сроки доставки до кластеров${changed?` · <span style="color:var(--amber)">изменились у ${changed}</span>`:''}</summary>
+  return (flat
+    ? `<div>`
+    : `<details style="margin-top:12px"><summary style="cursor:pointer;font-size:12px;color:var(--muted)">Сроки доставки до кластеров${changed?` · <span style="color:var(--amber)">изменились у ${changed}</span>`:''}</summary>`)+`
     <div class="hint" style="margin:8px 0 10px">Срок считается по своим поставкам: от таймслота до даты прибытия на склад, которую отдаёт Ozon. Он прибавляется к периоду в расчёте «нужно отправить», поэтому в дальние кластеры дашборд просит больше и раньше. Своего срока доставки Ozon не публикует, так что сверять можно только по заявкам.</div>
     ${changed?`<div class="alert amber" style="margin-bottom:10px">У ${changed} ${pkPlural(changed,'кластера','кластеров','кластеров')} последние поставки идут не так, как медиана по всей истории. В строке видно «было → стало»; нажми на эту отметку, чтобы поставить срок по свежим поставкам.</div>`:''}
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
@@ -4907,8 +4901,9 @@ function packRulesHtml(){
         .pk-ctor-rule{grid-template-columns:1fr 1fr 36px}.pk-ctor-rule>input:nth-of-type(1){grid-column:1/3}}
     </style>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">
-      ${tab('boxes','Коробки')}${tab('rules','Варианты укладки')}${tab('names','Названия и коды')}${tab('vars','Версии товара')}${tab('own','Свои товары')}${manyShops()?tab('link','Товары магазинов'):''}
+      ${tab('boxes','Коробки')}${tab('rules','Варианты укладки')}${tab('lead','Сроки доставки')}${tab('names','Названия и коды')}${tab('vars','Версии товара')}${tab('own','Свои товары')}${manyShops()?tab('link','Товары магазинов'):''}
     </div>
+    ${ctorTab==='lead'?leadBlockHtml(true):''}
     ${ctorTab==='boxes'?`
       <div style="font-size:12px;color:var(--muted);margin-bottom:6px;line-height:1.5">Размеры нужны только для пропорций иконок в задании. Удалить коробку можно, если ею никто не пакует.</div>
       <div class="pk-ctor-row pk-ctor-box" style="${head}"><span>название</span><span>длина</span><span>ширина</span><span>высота</span><span>цвет</span><span></span></div>
@@ -5535,6 +5530,10 @@ function paceChipsHtml(){
 }
 function redraw(){
   renderShopChip();
+  // Таблица сроков теперь живёт вкладкой в окне конструктора: её правки зовут redraw(),
+  // и окно надо перерисовать вместе со всем остальным — иначе цифра не меняется на глазах.
+  const ctor=document.getElementById('pack-ctor-dlg');
+  if(ctor&&ctor.open&&ctorTab==='lead') rerenderPackCtor();
   const setEl=document.getElementById('settings-section');
   if(setEl&&setEl.style.display==='block') renderSettings();
   // Новогодний горизонт тает с каждым днём — пересчитываем его перед каждой отрисовкой.
@@ -7997,11 +7996,54 @@ function renderDashStatus(){
   put('mtab-pack','Упаковка',pl.total?pl.total+' шт':0,'var(--green)');
   put('mtab-ship','Отгрузка',pk.total?pk.total+' шт':(active||0),pk.total?'var(--accent)':'var(--text)');
 }
+/* Оглавление настроек. Статус у каждого пункта виден сразу в списке — иначе пришлось бы
+   заходить в раздел только затем, чтобы узнать, подключено ли там что-нибудь. */
+function gearMenuHtml(){
+  const keys=getOzonKeys(), cache=getOzonCache(), shops=getShops();
+  const lead=getLeadData(), changed=Object.values(lead).filter(r=>r&&r.changed).length;
+  const bak=LS.get(LS_BACKUP_AT)||'';
+  const item=(id,label,sub,warn)=>`<button onclick="openSettings('${id}')">${label}
+    <span class="gmenu-sub" ${warn?'style="color:var(--amber)"':''}>${sub}</span></button>`;
+  const инт=[keys?'Ozon подключён':'Ozon не подключён', getSheetCfg()?'таблица есть':'таблицы нет',
+    bak?'копия '+ozonWhen(bak):'копий нет'].join(' · ');
+  return item('shops','🏪 Магазины', shops.length>1?escHtml(shops.map(s=>s.name).join(' · ')):'один магазин')
+    + item('boxes','📦 Коробки, укладки, сроки', changed?'сроки изменились у '+changed:'тара, схемы укладки и сроки доставки', !!changed)
+    + item('integrations','⚙ Интеграции', инт, !keys||!getSheetCfg()||!bak);
+}
+function renderGearMenu(){ const p=document.getElementById('gear-pop'); if(p) p.innerHTML=gearMenuHtml(); }
+function toggleGearMenu(e){
+  e.stopPropagation();
+  const p=document.getElementById('gear-pop');
+  if(!p)return;
+  if(!p.classList.contains('open')) renderGearMenu();
+  p.classList.toggle('open');
+}
+function closeGearMenu(){ const p=document.getElementById('gear-pop'); if(p) p.classList.remove('open'); }
+document.addEventListener('click',e=>{ const p=document.getElementById('gear-pop');
+  if(p&&p.classList.contains('open')&&!p.parentElement.contains(e.target)) p.classList.remove('open'); });
+/* Магазины и коробки уже живут своими окнами — пункт ведёт прямо в них, без промежуточной
+   страницы с одной кнопкой. Остальные разделы открываются страницей: таблицы сроков и SKU
+   в выпадающем окне не помещаются. */
+let settingsSection='ozon';
+function openSettings(id){
+  closeGearMenu();
+  if(id==='shops'){ openShops(); return; }
+  if(id==='boxes'){ togglePackRules(); return; }
+  if(id==='lead'){ togglePackRules('lead'); return; }
+  settingsSection=id;
+  switchMainTab('settings');
+}
+/* Откуда пришли в настройки: со страницы продаж или из поставок. Возврат кидает ровно туда же —
+   настройки открывают посреди работы, и терять место нельзя. */
+let settingsBack=null;
+function closeSettings(){ switchMainTab(settingsBack||'supply'); }
 function switchMainTab(tab){
   document.getElementById('mtab-sales').classList.toggle('active',tab==='sales');
-  const setBtn=document.getElementById('mtab-settings'), setEl=document.getElementById('settings-section');
-  if(setBtn) setBtn.classList.toggle('active',tab==='settings');
+  const setEl=document.getElementById('settings-section'), gear=document.getElementById('gear-btn');
+  if(gear) gear.classList.toggle('on',tab==='settings');
   if(tab==='settings'){
+    const sales=document.getElementById('sales-section');
+    if(setEl&&setEl.style.display!=='block') settingsBack=(sales&&sales.style.display==='block')?'sales':'supply';
     ['upload-section','dashboard','reset-wrap','sales-section'].forEach(id=>{ const e=document.getElementById(id); if(e) e.style.display='none'; });
     ['plan','pack','ship'].forEach(v=>{ const b=document.getElementById('mtab-'+v); if(b) b.classList.remove('active'); });
     const st=document.getElementById('dash-status'); if(st) st.style.display='none';
