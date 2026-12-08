@@ -161,6 +161,18 @@ h1{font-family:var(--mono);font-size:18px;font-weight:600;letter-spacing:-0.02em
 .ny-fold:hover{text-decoration:underline;}
 .ny-cfg{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px;font-family:var(--font);font-size:11px;color:var(--muted);}
 /* Сколько из общей новогодней цифры чьё */
+/* Кабинеты на странице отгрузки */
+.ship-shops{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:2rem;}
+.ship-shops-cap{font-family:var(--font);font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:0.06em;}
+.ship-shop{font-family:var(--font);font-size:12px;color:var(--muted);background:var(--bg3);
+  border:1px solid transparent;border-radius:999px;padding:4px 12px;cursor:pointer;}
+.ship-shop.on{color:var(--accent);border-color:var(--accent);cursor:default;}
+.ship-shop.wait{color:var(--text);border-color:var(--amber);}
+.ship-shop:not(.on):hover{border-color:var(--accent);color:var(--text);}
+.ship-shop-sub{opacity:0.75;font-size:11px;margin-left:6px;}
+.ship-other{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;padding:8px 12px;
+  border:1px dashed var(--border);border-radius:8px;font-family:var(--font);font-size:12px;color:var(--muted);}
+.ship-other b{color:var(--text);font-weight:500;}
 .ny-shops{display:flex;gap:16px;flex-wrap:wrap;align-items:center;margin-top:8px;
   font-family:var(--font);font-size:11px;color:var(--muted);}
 .ny-shops b{color:var(--text);font-weight:500;}
@@ -483,7 +495,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   <header>
     <h1>supply.dashboard</h1>
     <span class="tag">ozon FBO/FBS</span>
-    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.230</span>
+    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.231</span>
     <span id="shop-wrap"></span>
     <div class="header-right" id="reset-wrap" style="display:none">
       <div class="period-tabs">
@@ -2555,6 +2567,44 @@ function ozonErrText(e){
   return [e.message,(e.error_message&&e.error_message!=='UNSPECIFIED')?e.error_message:'',(e.error_reasons||[]).join(', ')].filter(Boolean).join(' · ');
 }
 // Упакованные отправки, сгруппированные по кластеру: кандидаты на заявку.
+/* Сколько коробок в кабинете упаковано и ждёт заявки. Нужно, чтобы со страницы отгрузки было
+   видно работу во всех кабинетах, а не только в открытом: пакуем-то мы их вместе. */
+function packedWaitingOf(id){
+  let rows=[];
+  if(id===activeShopId()) rows=getAdjs();
+  else{ try{ const v=JSON.parse(LS.getOf(LS_ADJ,id)||'[]'); if(Array.isArray(v)) rows=v; }catch(e){} }
+  let boxes=0, qty=0;
+  rows.forEach(a=>{ if(a&&adjStage(a)==='packed'&&a.cluster!==LEFTOVER_CLUSTER){ boxes++; qty+=a.qty||0; } });
+  return {boxes,qty};
+}
+/* Заявку Ozon принимает только от имени одного кабинета: ключи, кластеры и слоты у них свои,
+   одной заявки на два магазина не бывает. Поэтому страница отгрузки работает в одном кабинете
+   за раз — но видно здесь все, вместе с тем, сколько в каждом ждёт, и переход в один клик. */
+function shipShopsHtml(){
+  if(!manyShops())return '';
+  const act=activeShopId();
+  return `<div class="ship-shops">
+    <span class="ship-shops-cap">заявки оформляем в кабинете</span>
+    ${getShops().map(s=>{
+      const w=packedWaitingOf(s.id), on=s.id===act;
+      const sub=w.boxes?`${w.boxes} ${pkPlural(w.boxes,'коробка','коробки','коробок')} · ${w.qty} шт`:'ничего не ждёт';
+      return `<button class="ship-shop${on?' on':''}${!on&&w.boxes?' wait':''}"${on?'':` onclick="switchShop('${escHtml(s.id)}')"`}
+        title="${on?'сейчас открыт этот кабинет':'перейти в кабинет «'+escHtml(s.name)+'» — отгрузка так и останется открытой'}"
+        >${escHtml(s.name)}<span class="ship-shop-sub">${sub}</span></button>`;
+    }).join('')}
+  </div>`;
+}
+/** Напоминание прямо в «Готово к отгрузке»: в другом кабинете тоже ждут коробки. */
+function shipOtherShopsHtml(){
+  if(!manyShops())return '';
+  const act=activeShopId();
+  const other=getShops().filter(s=>s.id!==act).map(s=>Object.assign({},s,packedWaitingOf(s.id))).filter(s=>s.boxes>0);
+  if(!other.length)return '';
+  return other.map(s=>`<div class="ship-other">
+    <span>📦 <b>${s.boxes} ${pkPlural(s.boxes,'коробка','коробки','коробок')}</b> · ${s.qty} шт упаковано и ждёт заявки в кабинете «${escHtml(s.name)}»</span>
+    <button class="btn sm accent" style="margin-left:auto" onclick="switchShop('${escHtml(s.id)}')">оформить там</button>
+  </div>`).join('');
+}
 function packedByCluster(){
   const g={};
   getAdjs().forEach((a,i)=>{
@@ -2913,6 +2963,7 @@ function ozonSupplyHtml(){
     ${typeRow}
     ${wizard}
     ${rows||'<div class="hint" style="padding:4px 0">нет упакованных отправок — отметь их значком 📦 в списке отправок</div>'}
+    ${shipOtherShopsHtml()}
     ${groups.length&&(!d||d.stage==='done')?`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px">
       <button class="btn primary" onclick="ozonStartDraft()">создать ${sel.length>1?sel.length+' заявки одним слотом':'заявку'}</button>
       ${getSheetCfg()?`<button class="btn" title="записать отмеченные кластеры в таблицу учёта, не создавая заявки" onclick="sheetSendPackedPicked()">▤ в таблицу без заявки · ${sel.length} ${pkPlural(sel.length,'кластер','кластера','кластеров')}</button>`:''}
@@ -7518,6 +7569,7 @@ function render(data){
   <div class="boxes-grid">${boxCardsHtml}</div>`;
   html+=transportBoxesHtml();
   html+='</div><div class="dash-view" data-view="ship">';
+  html+=shipShopsHtml();
   html+=ozonPanelHtml();
 
   // Heatmap
@@ -7901,8 +7953,8 @@ function applyView(){
 // Короткая сводка под вкладками: сколько упаковать, сколько готово, сколько заявок в работе.
 // Счётчики живут прямо в названиях вкладок — отдельная строка не нужна.
 function renderDashStatus(){
-  // Упаковка общая на все кабинеты, отгрузка — по открытому: заявки оформляются в своём.
-  const pl=plannedUnits(true), pk=packedUnits();
+  // И упаковка, и «ждёт заявки» — по всем кабинетам: иначе работа во втором остаётся незаметной.
+  const pl=plannedUnits(true), pk=packedUnits(true);
   const active=((getOzonCache().orders)||[]).filter(o=>['DATA_FILLING','READY_TO_SUPPLY'].includes(String(o.state||'').replace(/^ORDER_STATE_/,''))).length;
   const put=(id,label,count,color)=>{
     const b=document.getElementById(id);
