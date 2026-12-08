@@ -495,7 +495,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   <header>
     <h1>supply.dashboard</h1>
     <span class="tag">ozon FBO/FBS</span>
-    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.232</span>
+    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.233</span>
     <span id="shop-wrap"></span>
     <div class="header-right" id="reset-wrap" style="display:none">
       <div class="period-tabs">
@@ -3571,7 +3571,7 @@ function ozonKeysSettingsHtml(){
       <button class="btn muted" onclick="forgetOzonKeys()">отключить ключ</button>
       <span id="ozon-status" style="font-size:12px;color:var(--muted)">${cache.updatedAt?'обновлено '+ozonWhen(cache.updatedAt):'данные ещё не загружены'}</span>
     </div>
-    <div style="font-size:12px;color:var(--muted);line-height:1.6;margin-top:8px">Client-Id ${escHtml(keys.clientId)} · роли: ${(cache.roles||[]).length?(cache.roles||[]).map(r=>escHtml(r.name)).join(', '):'—'}${cache.keyExpiresAt?' · действует до '+ozonWhen(cache.keyExpiresAt):''}</div>
+    <div style="font-size:12px;color:var(--muted);line-height:1.6;margin-top:8px">Client-Id ${escHtml(keys.clientId)} · роли: ${(cache.roles||[]).length?(cache.roles||[]).map(r=>escHtml(r.name)).join(', '):'—'}</div>
     <details style="margin-top:12px"><summary style="cursor:pointer;font-size:12px;color:var(--muted)">Справочники Ozon</summary>
       <details style="margin:8px 0"><summary style="cursor:pointer;font-size:12px;color:var(--muted)">Кластеры дашборда ↔ кластеры Ozon (у Ozon: ${clusters.length})</summary><div style="margin-top:6px">${clusterRows||'<span style="font-size:12px;color:var(--muted)">нет данных файла</span>'}</div></details>
       <details><summary style="cursor:pointer;font-size:12px;color:var(--muted)">Товары ↔ SKU Ozon (найдено ${Object.keys(skus).length} из ${ALL_ARTICLES.length})</summary><div style="margin-top:6px">${skuRows}</div></details>
@@ -3592,16 +3592,30 @@ function settingsViewHtml(){
         <span id="shops-note" style="display:none"></span>
       </div>
       <div style="font-size:11px;color:var(--muted);margin-top:8px;line-height:1.5">У каждого кабинета свои ключи Ozon, остатки, продажи и заявки. Склад, коробки и укладки общие.</div>`)
-    + sec('Ozon API', ozonKeysSettingsHtml(), 'ключ и справочники')
-    + sec('▤ Google Таблица', sheetCfgHtml()+cloudWhereHtml(), 'учёт отгрузок и синхронизация состояния')
-    + sec('💾 Резервные копии', storageBlockHtml().replace('margin-top:14px;padding-top:12px;border-top:1px solid var(--border)','margin-top:0'), 'единственный путь назад, если браузер вычистит хранилище')
+    + sec('Интеграции', integrationsHtml(), 'что подключено и живо ли оно')
     + sec('📦 Коробки и укладки',
       `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
         <button class="btn accent" onclick="togglePackRules()">открыть конструктор</button>
         <span style="font-family:var(--font);font-size:12px;color:var(--muted)">типы коробок и схемы укладки</span>
       </div>`)
     + sec('Сроки доставки до кластеров', leadBlockHtml().replace('style="margin-top:12px"','style="margin-top:0"')
-      .replace('color:var(--muted)">Сроки доставки до кластеров','color:var(--muted)">показать таблицу сроков'), 'через сколько дней коробка доедет — считается в планировании');
+      .replace('color:var(--muted)">Сроки доставки до кластеров','color:var(--muted)">показать таблицу сроков'), 'через сколько дней коробка доедет — считается в планировании')
+    + sec('💾 Резервные копии', storageBlockHtml().replace('margin-top:14px;padding-top:12px;border-top:1px solid var(--border)','margin-top:0'), 'единственный путь назад, если браузер вычистит хранилище');
+}
+/* Оба подключения в одной карточке: приходишь сюда с вопросом «что подключено и работает ли»,
+   и ответ должен быть один, а не два раздела подряд с одинаковой начинкой. */
+function integrationsHtml(){
+  const keys=getOzonKeys(), cache=getOzonCache(), sheet=!!getSheetCfg();
+  const head=(name,on,note)=>`<div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin-bottom:8px">
+      <b style="font-size:13px">${name}</b>
+      <span style="font-family:var(--font);font-size:12px;color:${on?'var(--green)':'var(--amber)'}">${on?'подключено':'не подключено'}</span>
+      ${note?`<span style="font-family:var(--font);font-size:12px;color:var(--muted)">${note}</span>`:''}</div>`;
+  return head('Ozon API', !!keys, keys&&cache.keyExpiresAt?'ключ действует до '+ozonWhen(cache.keyExpiresAt):'')
+    + ozonKeysSettingsHtml()
+    + `<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">`
+    + head('Google Таблица', sheet, sheet?'учёт отгрузок и копия состояния на Диске':'')
+    + sheetCfgHtml()+cloudWhereHtml()
+    + `</div>`;
 }
 function renderSettings(){
   const el=document.getElementById('settings-section');
