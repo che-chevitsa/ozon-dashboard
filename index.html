@@ -86,8 +86,6 @@ window.ensureXLSX=function(){
    исчезает, ширина окна прыгает на 15px, и центрированный контейнер уезжает вбок. */
 html{scrollbar-gutter:stable;}
 body{background:var(--bg);color:var(--text);font-family:var(--font);font-size:14px;min-height:100vh;}
-/* Дата загруженного файла — статус, а не действие: стоит рядом с кнопкой «↑ файл», а не в меню */
-.file-date{font-family:var(--mono);font-size:11px;color:var(--muted);align-self:center;}
 #gear-btn.on{color:var(--accent);border-color:var(--accent);}
 /* Настройки живут списком: в шапке — оглавление со статусами, клик уводит в сам раздел. */
 .gmenu{position:relative;}
@@ -99,6 +97,7 @@ body{background:var(--bg);color:var(--text);font-family:var(--font);font-size:14
   font-family:var(--font);font-size:13px;padding:8px 10px;border-radius:7px;cursor:pointer;}
 .gmenu-pop button:hover{background:var(--bg3);}
 .gmenu-sub{display:block;font-size:11px;color:var(--muted);margin-top:2px;}
+.gmenu-foot{font-family:var(--mono);font-size:11px;color:var(--muted);padding:6px 10px 2px;border-top:1px solid var(--border);margin-top:4px;}
 .container{max-width:1200px;margin:0 auto;padding:2rem 1.5rem;}
 header{display:flex;align-items:center;gap:10px;margin-bottom:2rem;border-bottom:1px solid var(--border);padding-bottom:1rem;flex-wrap:nowrap;white-space:nowrap;min-height:51px;}
 h1{font-family:var(--mono);font-size:18px;font-weight:600;letter-spacing:-0.02em;}
@@ -473,6 +472,8 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
 .shop-chip{font-family:var(--font);font-size:11px;color:var(--accent);background:var(--bg3);
   border:1px solid var(--border);border-radius:999px;padding:3px 10px;cursor:pointer;white-space:nowrap;}
 .shop-chip:hover{border-color:var(--accent);}
+#shop-wrap{position:relative;}
+#shop-pop{left:0;right:auto;min-width:180px;}
 .shop-row{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;
   border:1px solid transparent;cursor:pointer;}
 .shop-row:hover{background:var(--bg3);border-color:var(--border);}
@@ -500,7 +501,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   <header>
     <h1>supply.dashboard</h1>
     <span class="tag">ozon FBO/FBS</span>
-    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.240</span>
+    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.242</span>
     <span id="shop-wrap"></span>
     <div class="header-right" id="reset-wrap" style="display:none">
       <div class="period-tabs">
@@ -511,7 +512,6 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
       </div>
       <button class="reset-btn" id="stocks-btn" onclick="ozonLoadStocks()" title="Взять остатки и продажи прямо из Ozon вместо выгрузки файла">⟳ обновить</button>
       <button class="reset-btn" onclick="resetDashboard()" title="Загрузить свежую выгрузку: Аналитика → Планирование поставок → Доступность товаров">↑ файл</button>
-      <span id="file-date" class="file-date"></span>
     </div>
     <button class="theme-btn" onclick="toggleTheme()" id="theme-btn" title="Переключить тему">☀</button>
     <div class="gmenu">
@@ -3517,14 +3517,29 @@ function removeShop(id){
   renderShops(); renderShopChip();
 }
 /** Фишка в шапке: показываем, только когда магазинов больше одного. */
+/* Плашка магазина в шапке. Кабинета два — клик сразу уводит во второй: выбирать не из чего,
+   а переключаются по многу раз за смену. Станет больше — плашка раскроет список. */
 function renderShopChip(){
   const el=document.getElementById('shop-wrap');
-  if(el) el.innerHTML=manyShops()
-    ? `<span class="shop-chip" onclick="openShops()" title="Сейчас открыт этот магазин. Нажми, чтобы переключиться — остатки, продажи и заявки сменятся вместе с ним.">🏪 ${escHtml(activeShop().name)}</span>`
-    : '';
-  const note=document.getElementById('shops-note');
-  if(note) note.textContent=manyShops()?activeShop().name:'один магазин';
+  if(!el)return;
+  if(!manyShops()){ el.innerHTML=''; return; }
+  const shops=getShops(), act=activeShopId(), cur=activeShop();
+  if(shops.length===2){
+    const other=shops.find(s=>s.id!==act)||cur;
+    el.innerHTML=`<span class="shop-chip" onclick="switchShop('${escHtml(other.id)}')"
+      title="Открыт «${escHtml(cur.name)}». Нажми, чтобы перейти в «${escHtml(other.name)}» — остатки, продажи и заявки сменятся вместе с ним.">🏪 ${escHtml(cur.name)}</span>`;
+    return;
+  }
+  el.innerHTML=`<span class="shop-chip" onclick="toggleShopMenu(event)" title="Выбрать кабинет">🏪 ${escHtml(cur.name)} ▾</span>
+    <div class="gmenu-pop" id="shop-pop">${shops.map(s=>`<button onclick="switchShop('${escHtml(s.id)}')">${s.id===act?'✓ ':''}${escHtml(s.name)}</button>`).join('')}</div>`;
 }
+function toggleShopMenu(e){
+  e.stopPropagation();
+  const p=document.getElementById('shop-pop');
+  if(p) p.classList.toggle('open');
+}
+document.addEventListener('click',e=>{ const p=document.getElementById('shop-pop');
+  if(p&&p.classList.contains('open')&&!p.parentElement.contains(e.target)) p.classList.remove('open'); });
 function storageBlockHtml(){
   const st=storagePersisted===true?'<span style="color:var(--green)">защищено от очистки</span>'
     :storagePersisted===false?'<span style="color:var(--amber)">обычное — браузер может стереть при нехватке места</span>'
@@ -8009,14 +8024,15 @@ function gearMenuHtml(){
     bak?'копия '+ozonWhen(bak):'копий нет'].join(' · ');
   return item('shops','🏪 Магазины', shops.length>1?escHtml(shops.map(s=>s.name).join(' · ')):'один магазин')
     + item('boxes','📦 Коробки, укладки, сроки', changed?'сроки изменились у '+changed:'тара, схемы укладки и сроки доставки', !!changed)
-    + item('integrations','🔌 Интеграции', инт, !keys||!getSheetCfg()||!bak);
+    + item('integrations','🔌 Интеграции', инт, !keys||!getSheetCfg()||!bak)
+    + `<div class="gmenu-foot"><span id="file-date"></span></div>`;
 }
 function renderGearMenu(){ const p=document.getElementById('gear-pop'); if(p) p.innerHTML=gearMenuHtml(); }
 function toggleGearMenu(e){
   e.stopPropagation();
   const p=document.getElementById('gear-pop');
   if(!p)return;
-  if(!p.classList.contains('open')) renderGearMenu();
+  if(!p.classList.contains('open')){ renderGearMenu(); renderFileDate(); }
   p.classList.toggle('open');
 }
 function closeGearMenu(){ const p=document.getElementById('gear-pop'); if(p) p.classList.remove('open'); }
