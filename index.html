@@ -500,7 +500,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   <header>
     <h1>supply.dashboard</h1>
     <span class="tag">ozon FBO/FBS</span>
-    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.244</span>
+    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.245</span>
     <span id="shop-wrap"></span>
     <div class="header-right" id="reset-wrap" style="display:none">
       <div class="period-tabs">
@@ -767,9 +767,25 @@ function saveCustomArts(map){
   loadCustomArts(); refreshFocus(); scheduleSave();
 }
 function isCustomArt(art){ return !!(CUSTOM_ARTS[art]&&CUSTOM_ARTS[art].off!==true); }
+/* Артикул-двойник: тот же товар под именем второго кабинета. Отдельной плиткой ему не место —
+   весь дашборд ведёт товар под главным артикулом. Такие могли попасть в список, пока каталог
+   второго кабинета читался по карте связей открытого: там этой связи нет, и артикул приезжал
+   как «новый товар». Отсекаем и на входе, и разовой уборкой — заодно чистится облако. */
+function isAliasArticle(a){
+  const links=getArtLinks();
+  return Object.keys(links).some(id=>{ const m=links[id]||{}; return m[a]&&m[a]!==a; });
+}
+function dropAliasArticles(){
+  const было=ALL_ARTICLES.length;
+  ALL_ARTICLES=ALL_ARTICLES.filter(a=>!isAliasArticle(a));
+  const ушло=было-ALL_ARTICLES.length;
+  if(ушло){ refreshFocus(); scheduleSave&&scheduleSave(); console.log('убрал двойников артикулов:',ушло); }
+  return ушло;
+}
 // Список артикулов из облака или файла: удалённые свои товары назад не поднимаем.
 function addKnownArticles(list){
   (list||[]).forEach(a=>{
+    if(isAliasArticle(a))return;
     if(!ALL_ARTICLES.includes(a)&&!(CUSTOM_ARTS[a]&&CUSTOM_ARTS[a].off===true)) ALL_ARTICLES.push(a);
   });
 }
@@ -785,9 +801,17 @@ function addKnownArticles(list){
 const LS_ART_LINK='ozon_art_link';      // общий ключ: {<id магазина>:{<свой артикул>:<главный>}}
 function getArtLinks(){ try{ const v=JSON.parse(LS.get(LS_ART_LINK)||'{}'); return (v&&typeof v==='object'&&!Array.isArray(v))?v:{}; }catch{ return {}; } }
 function saveArtLinks(m){ LS.set(LS_ART_LINK,JSON.stringify(m)); scheduleSave&&scheduleSave(); }
-function shopLinks(id){ const m=getArtLinks()[id||activeShopId()]; return (m&&typeof m==='object')?m:{}; }
+/* Как и хранилище, связи читаются для подменённого кабинета: иначе чужой артикул переведётся
+   по карте открытого магазина (а там её нет) и останется чужим. */
+function shopLinks(id){ const m=getArtLinks()[id||shopOverride||activeShopId()]; return (m&&typeof m==='object')?m:{}; }
 /** Артикул магазина → главный артикул дашборда. Главный остаётся собой. */
 function artCanon(a,id){ const s=String(a==null?'':a).trim(); return shopLinks(id)[s]||s; }
+/* Карточка товара в справочнике кабинета. Обычно лежит под главным артикулом, но справочник
+   мог быть собран до того, как завели связь, — тогда ищем и по артикулу самого кабинета.
+   Чинить справочник на лету не нужно: следующее обновление перепишет его правильно. */
+function skuCard(skus,art,shop){
+  return (skus||{})[art]||(skus||{})[artOffer(art,shop)]||null;
+}
 /** Главный артикул → как он называется в кабинете этого магазина. */
 function artOffer(a,id){
   const m=shopLinks(id), s=String(a==null?'':a).trim();
@@ -1264,15 +1288,21 @@ async function ozonSkuMap(offers,shop){
   const map={};
   for(let i=0;i<offers.length;i+=200){
     const res=await ozonApi('/v3/product/info/list',{offer_id:offers.slice(i,i+200)},shop);
-    (res.items||[]).forEach(it=>{ map[artCanon(it.offer_id)]={sku:it.sku,name:it.name,barcode:(it.barcodes||[])[0]||'',offer:it.offer_id}; });
+    // Ключ — главный артикул дашборда, а не артикул кабинета: иначе укладки, коробки
+    // и отправки, заведённые на главный, не найдут ни SKU, ни штрихкода.
+    (res.items||[]).forEach(it=>{ map[artCanon(it.offer_id,shop)]={sku:it.sku,name:it.name,barcode:(it.barcodes||[])[0]||'',offer:it.offer_id}; });
   }
   return map;
 }
 /** Добавляет незнакомые артикулы в список дашборда. Возвращает, сколько добавилось. */
-function ozonAddArticles(list){
+function ozonAddArticles(list,shop){
   let added=0;
   // Связанный артикул уже есть в списке под главным именем — второй плиткой он не появится.
-  (list||[]).forEach(a=>{ const art=artCanon(a); if(art&&!ALL_ARTICLES.includes(art)){ ALL_ARTICLES.push(art); added++; } });
+  (list||[]).forEach(a=>{
+    const art=artCanon(a,shop);
+    if(!art||isAliasArticle(art)||ALL_ARTICLES.includes(art))return;
+    ALL_ARTICLES.push(art); added++;
+  });
   if(added){ refreshFocus(); scheduleSave&&scheduleSave(); }
   return added;
 }
@@ -1383,9 +1413,9 @@ async function ozonRefresh(shop){
     ozonSetStatus('Загружаю товары…'+где);
     try{
       const offers=await ozonCatalogOffers(who);
-      const added=ozonAddArticles(offers);
+      const added=ozonAddArticles(offers,who);
       if(added) ozonSetStatus('Нашлись новые товары: '+added+' — загружаю карточки…'+где);
-      cache.skus=await ozonSkuMap(offers.length?offers:ALL_ARTICLES.map(a=>artOffer(a)),who);
+      cache.skus=await ozonSkuMap(offers.length?offers:ALL_ARTICLES.map(a=>artOffer(a,who)),who);
     }catch(e){ errors.push('товары: '+e.message); }
 
     ozonSetStatus('Загружаю заявки на поставку…'+где);
@@ -1690,7 +1720,7 @@ async function ozonFetchOrderItems(orderId,shop){
       const r=await ozonApi('/v1/supply-order/bundle',body,shop);
       const items=r.items||r.result||[];
       items.forEach(it=>{
-        const canon=artCanon(it.offer_id);
+        const canon=artCanon(it.offer_id,shop);
         const art=(canon&&ALL_ARTICLES.includes(canon))?canon:skuToArt[String(it.sku||'')];
         const qty=it.quantity||it.quantity_total||it.qty||0;
         const name=art?artName(art):(it.offer_id||it.name||('sku '+(it.sku||'?')));
@@ -2069,7 +2099,7 @@ function ozonCargoPlanHere(orderId){
   const all=getAdjs();
   all.forEach((a,ai)=>{
     if(String(a.ozonOrderId||'')!==String(orderId))return;
-    const s=skus[a.article];
+    const s=skuCard(skus,a.article);
     if(!s||!s.barcode){ problems.push(artName(a.article)+' — нет штрихкода'); return; }
     // Вместимость нужна только для картинки упаковщику: если количества там нет,
     // всё равно передаём коробку, но предупреждаем.
@@ -2728,7 +2758,7 @@ async function ozonMakeDraft(unit){
   const skus=inShop(shop,getOzonCache).skus||{};
   const items=[], missing=[];
   Object.entries(grp.byArticle).forEach(([art,qty])=>{
-    const s=skus[art];
+    const s=skuCard(skus,art,shop);
     if(!s||!s.sku) missing.push(artName(art)); else items.push({sku:s.sku,quantity:qty,article:art});
   });
   if(missing.length) throw new Error('нет SKU: '+missing.join(', '));
@@ -7964,6 +7994,7 @@ document.getElementById('fileInput').addEventListener('change',e=>{if(e.target.f
   }
   // СНАЧАЛА локал — данные появляются мгновенно и переживают обновление без облака/VPN.
   // В try/catch: если рендер упадёт (например, Chart.js не загрузился без VPN) — init не оборвётся.
+  dropAliasArticles();   // связь могли завести позже, чем список товаров попал в облако
   try{
     if(loadLocal()){
       if(rawData){ populateClusterSelect(rawData); redraw(); markPeriodTabs(); }
