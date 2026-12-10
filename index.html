@@ -500,7 +500,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   <header>
     <h1>supply.dashboard</h1>
     <span class="tag">ozon FBO/FBS</span>
-    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.246</span>
+    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.247</span>
     <span id="shop-wrap"></span>
     <div class="header-right" id="reset-wrap" style="display:none">
       <div class="period-tabs">
@@ -3410,6 +3410,7 @@ async function restoreBackup(input){
     let bad=0;
     keys.forEach(k=>{ try{ localStorage.setItem(k,obj.data[k]); }catch(e){ bad++; } });
     if(bad) alert('Не записалось: '+bad+' из '+keys.length+'. Скорее всего не хватает места на диске.');
+    пометитьВосстановление();
     location.reload();
     return;
   }
@@ -3432,6 +3433,7 @@ async function restoreBackup(input){
   const when=rec.savedAt?ozonWhen(rec.savedAt):'без даты';
   if(!confirm('Это файл состояния с Google Диска от '+when+'.\n\nВосстановить из него? Ключи Ozon в таком файле не хранятся — их нужно будет ввести заново.'))return;
   const got=applyStateFile(rec);
+  пометитьВосстановление();
   alert('Восстановлено: '+(got.join(', ')||'данные')+'. Сейчас перезагружу страницу.');
   location.reload();
 }
@@ -3772,6 +3774,7 @@ async function restoreSnapshot(snap){
     const ответ=await driveRead(snap);
     if(!ответ.data||ответ.broken) throw new Error('снимок не читается');
     applyStateFile(ответ.data);
+    пометитьВосстановление();
     alert('Готово. Страница перезагрузится.');
     location.reload();
   }catch(e){
@@ -5403,6 +5406,13 @@ async function driveCall(payload){
    10 декабря 2026 браузер с вычищенной памятью затёр полную копию: свежесть определялась по
    часам, а у пустого браузера отметка всегда «сейчас», то есть всегда новее облачной. */
 const LS_CLOUD_REV='ozon_cloud_rev';
+/* Восстановление — единственный случай, когда человек сам говорит, какая копия верна.
+   Без этой пометки облако сразу возвращало своё поверх восстановленного: ровно так
+   пропала «Новая» коробка 10 декабря 2026 — файл развернулся, а следующая же загрузка
+   накрыла его обеднённой облачной копией. Пометка снимается первой удачной записью. */
+const LS_LOCAL_WINS='ozon_local_wins';
+function пометитьВосстановление(){ try{ localStorage.setItem(LS_LOCAL_WINS,'1'); }catch(e){} }
+function восстановленное(){ return localStorage.getItem(LS_LOCAL_WINS)==='1'; }
 let cloudRev=null;      // версия, от которой мы правим
 let cloudSnap=null;     // имя прочитанного снимка
 let cloudLoaded=false;  // облако прочитано в этот запуск — до этого писать нельзя
@@ -5682,6 +5692,7 @@ async function saveToCloud(опции){
       let msg=`Сохранено в облако: ${sizeKB} КБ | поставки: ${record.rawDataC?record.rawDataC.length+' строк':'нет'} | продажи: ${record.salesDailyC?Object.keys(record.salesDailyC).length+' дней':'нет'}`;
       cloudDiag(msg);
       cloudAskedForce=false;   // записалось — прежний спор исчерпан
+      try{ localStorage.removeItem(LS_LOCAL_WINS); }catch(e){}   // восстановленное доехало до облака
       /* Записать мало — надо убедиться, что это читается обратно. Прежний скрипт писал все
          части в один файл, затирая предыдущие: ответ был «ок», а в облаке лежал огрызок,
          и выяснилось это только когда понадобилось восстановиться. */
@@ -5743,6 +5754,12 @@ async function loadFromCloud(){
     const локВерсия=знаемВерсию();
     const естьЛокально=(getAdjs().length>0)||(rawData&&rawData.length>0);
     let cloudIsNewer=облакоСвежее({облВерсия,локВерсия,старое:ответ.старое,естьЛокально,localSavedAt,cloudSavedAt});
+    if(восстановленное()&&естьЛокально){
+      cloudIsNewer=false;
+      saveWarn('Данные восстановлены из копии. Пока они не ушли в облако, местная копия главнее — '
+        +'сохранение спросит, заменить ли ею облачную.');
+      cloudDiag('восстановленная копия главнее облачной до первой удачной записи');
+    }
     /* Разошлись версии, а локально данных БОЛЬШЕ, чем в облаке, — значит здесь работали, не
        сохранив. Молча стирать такое нельзя: скажем человеку и оставим локальное до сохранения,
        которое и разрулит спор на той стороне. */
