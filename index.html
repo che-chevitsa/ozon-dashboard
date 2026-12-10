@@ -500,7 +500,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   <header>
     <h1>supply.dashboard</h1>
     <span class="tag">ozon FBO/FBS</span>
-    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.247</span>
+    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.249</span>
     <span id="shop-wrap"></span>
     <div class="header-right" id="reset-wrap" style="display:none">
       <div class="period-tabs">
@@ -1627,7 +1627,47 @@ function sheetCode(art){ return getSheetCodes()[art]||DEFAULT_SHEET_CODES[art]||
 // Адрес и секрет живут только в этом браузере, как и ключи Ozon.
 const LS_SHEET='ozon_sheet_cfg';
 let sheetState=null; // {orderId, busy, msg, error}
-function getSheetCfg(){ return lsGet(LS_SHEET,null); }
+function getSheetCfg(){
+  const c=lsGet(LS_SHEET,null);
+  if(!c||!c.secret) return null;
+  // Адрес может прийти из старой настройки; нет — берём закреплённый.
+  return {...c,url:c.url||АДРЕС_СКРИПТА};
+}
+/* Подключение после очистки браузера: одно поле вместо поисков ссылки, папки и файла.
+   Сразу проверяем кодом связь и только потом сохраняем — иначе неверный код молча
+   выглядел бы как «подключено, но ничего не приходит». */
+async function подключитьКодом(код,кнопка){
+  код=(код||'').trim();
+  const скажи=(т,ц)=>{ const el=document.getElementById('code-status'); if(el){ el.textContent=т; el.style.color=ц||'var(--muted)'; } };
+  if(!код){ скажи('введи код доступа','var(--amber)'); return false; }
+  скажи('проверяю…');
+  if(кнопка) кнопка.disabled=true;
+  const прежний=lsGet(LS_SHEET,null);
+  try{
+    LS.set(LS_SHEET,JSON.stringify({url:АДРЕС_СКРИПТА,secret:код,
+      link:(прежний&&прежний.link)||'https://seller.ozon.ru/app/supply/orders/{id}'}));
+    const ответ=await driveState('get');
+    if(!ответ||ответ.data===null&&!ответ.rev){ скажи('связь есть, но данных в облаке нет','var(--amber)'); return true; }
+    скажи('подключено, забираю данные…','var(--green)');
+    запомнитьБазу(null);         // пусть облачное применится целиком при перезагрузке
+    снятьКонфликт();
+    location.reload();
+    return true;
+  }catch(e){
+    if(прежний) LS.set(LS_SHEET,JSON.stringify(прежний));
+    else try{ localStorage.removeItem(LS_SHEET); }catch(_){}
+    скажи('не подошло: '+e.message,'var(--red)');
+    return false;
+  }finally{ if(кнопка) кнопка.disabled=false; }
+}
+function кодHtml(подпись){
+  return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <input id="code-input" type="password" placeholder="код доступа" style="width:190px"
+      onkeydown="if(event.key==='Enter')подключитьКодом(this.value,null)">
+    <button class="btn accent" onclick="подключитьКодом(document.getElementById('code-input').value,this)">подключить</button>
+    <span id="code-status" style="font-family:var(--font);font-size:12px;color:var(--muted)">${подпись||''}</span>
+  </div>`;
+}
 function saveSheetCfg(){
   const url=(document.getElementById('sheet-url').value||'').trim();
   const secret=(document.getElementById('sheet-secret').value||'').trim();
@@ -2435,31 +2475,6 @@ async function ozonLabelsPicked(picks){
   ozonMergeState.busy=false;
   redraw();
 }
-async function ozonLabelsMerged(ids){
-  ozonMergeState={busy:true,msg:'собираю этикетки…',error:''};
-  const say=t=>{ ozonMergeState.msg=t; const el=document.getElementById('labels-all'); if(el){ el.textContent=t; el.style.color='var(--accent)'; } };
-  redraw();
-  const parts=[]; let boxes=0, plain=0;
-  try{
-    for(let i=0;i<ids.length;i++){
-      say('заявка '+(i+1)+' из '+ids.length+'…');
-      const got=await ozonLabelParts(ids[i],t=>say('заявка '+(i+1)+' из '+ids.length+': '+t));
-      got.forEach(p=>{ parts.push(p); boxes+=p.count; if(!p.text) plain+=p.count; });
-    }
-    const d=new Date();
-    downloadBlob(await ozonLabelsPdf(parts),
-      'этикетки_'+String(d.getDate()).padStart(2,'0')+'-'+String(d.getMonth()+1).padStart(2,'0')+'.pdf');
-    markLabelsTaken(ids);
-    ozonMergeState.msg='✓ один файл: '+ids.length+' '+pkPlural(ids.length,'заявка','заявки','заявок')+' · '+boxes+' '+pkPlural(boxes,'коробка','коробки','коробок')
-      +(plain?' · без подписи: '+plain:'');
-  }catch(e){
-    // склейка не вышла — отдаём файлы по одному, чтобы работа не встала
-    if(parts.length){ parts.forEach((p,i)=>downloadBlob(p.blob,'этикетки_'+(i+1)+'.pdf')); markLabelsTaken(ids); ozonMergeState.msg='⚠ склейка не вышла, скачал '+parts.length+' файлами без подписей: '+e.message; }
-    else { ozonMergeState.error=e.message; ozonMergeState.msg=''; }
-  }
-  ozonMergeState.busy=false;
-  redraw();
-}
 // Этикетки одной заявки: PDF скачивается файлом.
 // Какие коробки в заявке и что в каждой. Берём из своих записей — они точные: при создании
 // грузомест дашборд запомнил, какой коробке какой номер выдал Ozon.
@@ -2890,6 +2905,7 @@ async function ozonCreateSupply(){
       const draft=(d.drafts||{})[cluster]||await ozonMakeDraft(((d.units||{})[cluster])||cluster);
       // Кабинет единицы: его ключом создаём заявку, его отправки помечаем, его грузоместа шлём.
       const shop=draft.shop||((d.units||{})[cluster]||{}).shop||activeShopId();
+      r.shop=shop;   // кабинет известен сразу: кнопка этикеток не должна зависеть от того, чем кончится путь
       // ищем тот же слот; если его нет — ближайший в тот же день
       // Слоты у кластеров могут не совпадать: берём точный, иначе ближайший к выбранному.
       const flat=[];
@@ -2932,7 +2948,6 @@ async function ozonCreateSupply(){
       const cargo=await ozonSendCargoes(st.order_id,true,shop);
       r.boxes=cargo&&cargo.count; r.cargoError=cargo&&cargo.error; r.cargoNotes=(ozonCargoState&&ozonCargoState.notes)||[];
       r.rejected=(draft.rejected||[]).map(x=>x.name+' — '+x.reasons);
-      r.shop=shop;
       r.status='ok';
       await syncShopAdjs(shop);   // свой кабинет сохранится обычным путём ниже
     }catch(e){ r.status='err'; r.error=e.message; }
@@ -3273,9 +3288,9 @@ function backupWarnHtml(){
   const when=days===null?'копии ещё не было':'последняя копия '+days+' '+pkPlural(days,'день','дня','дней')+' назад';
   return `<div class="alert amber" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 14px">
     <span><b>Данные живут только в этом браузере</b> · ${when}. Если Chrome почистит хранилище, пропадёт всё: отправки, укладки, ключи.</span>
-    <span style="margin-left:auto;display:flex;gap:8px">
+    <span style="margin-left:auto;display:flex;gap:8px;align-items:center">
       <button class="btn" onclick="downloadBackup()">скачать копию</button>
-      <button class="btn accent" onclick="switchMainTab('settings')">настроить синхронизацию</button>
+      ${кодHtml('код — и данные вернутся с Диска')}
     </span></div>`;
 }
 /* Файлов, из которых можно подняться, два: резервная копия (слепок localStorage) и файл
@@ -3312,7 +3327,10 @@ function unwrapState(obj,depth){
 /** Разложить файл состояния по местам. В отличие от синхронизации — без проверки свежести:
  *  файл выбрал человек, значит он и главнее. */
 function applyStateFile(rec){
-  const put=(k,v)=>{ try{ LS.set(k,JSON.stringify(v)); }catch(e){} };
+  /* Верхний уровень записи — всегда первый кабинет, даже если открыт второй: иначе
+     восстановление из копии при открытом втором кабинете складывало бы данные первого
+     в ключи второго. */
+  const put=(k,v)=>{ try{ inShop(MAIN_SHOP,()=>LS.set(k,JSON.stringify(v))); }catch(e){} };
   if(Array.isArray(rec.adjustments)) put(LS_ADJ,rec.adjustments);
   if(Array.isArray(rec.boxes)) put(LS_BOXES,rec.boxes);
   if(Array.isArray(rec.log)) put(LS_LOG,rec.log);
@@ -3338,34 +3356,21 @@ function applyStateFile(rec){
      ни из какой копии, хотя его отправки в ней лежали. Вместе со списком кладём и разделы
      магазинов: их данные живут под своими ключами. */
   if(Array.isArray(rec.shopList)&&rec.shopList.length) saveShops(rec.shopList);
-  if(rec.shops&&typeof rec.shops==='object'){
-    Object.keys(rec.shops).forEach(id=>{
-      const раздел=rec.shops[id]||{};
-      if(Array.isArray(раздел.adjustments)) LS.setOf(LS_ADJ,id,JSON.stringify(раздел.adjustments));
-      if(Array.isArray(раздел.log)) LS.setOf(LS_LOG,id,JSON.stringify(раздел.log));
-      if(раздел.leadTimes) LS.setOf(LS_LEAD,id,JSON.stringify(раздел.leadTimes));
-      if(Array.isArray(раздел.hiddenArticles)) LS.setOf(LS_HIDDEN_ARTICLES,id,JSON.stringify(раздел.hiddenArticles));
-    });
-  }
+  const поднятые=применитьКабинеты(rec,{поверхНепустого:true,ктоОткрыт:MAIN_SHOP});
   if(rec.ozonKeys&&typeof rec.ozonKeys==='object'){
     Object.keys(rec.ozonKeys).forEach(id=>{
       const k=rec.ozonKeys[id];
       if(k&&k.clientId&&k.apiKey&&!LS.getOf(LS_OZON_KEYS,id)) LS.setOf(LS_OZON_KEYS,id,JSON.stringify(k));
     });
   }
-  // Остатки: в файле они лежат в сжатом виде — разворачиваем так же, как при чтении с Диска.
-  let raw=null;
-  if(Array.isArray(rec.rawDataC)&&rec.rawDataC.length){
-    raw=rec.rawDataC.map(a=>{
-      const fbo=a[4]||0,transit=a[5]||0,sales=a[3]||0,requested=a[7]||0,total=fbo+transit+requested;
-      return {article:a[0],cluster:a[1],rec:a[2]||0,sales,fbo,transit,requested,total,days:sales>0?total/sales:99,fromProfile:a[6]===1};
-    });
-  }else if(Array.isArray(rec.rawData)&&rec.rawData.length) raw=rec.rawData;
+  // Остатки в записи лежат в сжатом виде — разворачиваем тем же кодом, что и при чтении с Диска.
+  const raw=раскрытьПоставки(rec);
   if(raw) put(LS_RAWDATA,raw);
   if(rec.salesDailyC) put(LS_SALESDAILY,rec.salesDailyC);
   else if(rec.salesDaily) put(LS_SALESDAILY,rec.salesDaily);
   const counts=[];
   if(Array.isArray(rec.adjustments)) counts.push('отправок '+rec.adjustments.length);
+  if(поднятые.length) counts.push('кабинетов ещё '+поднятые.length);
   if(raw) counts.push('строк остатков '+raw.length);
   if(rec.packRules) counts.push('правила укладки');
   if(Array.isArray(rec.boxTypes)&&rec.boxTypes.length) counts.push('коробки');
@@ -3407,6 +3412,7 @@ async function restoreBackup(input){
   if(obj&&obj.kind==='ozon-dashboard-backup'&&obj.data){
     const keys=Object.keys(obj.data);
     if(!confirm('Восстановить '+keys.length+' записей из копии от '+ozonWhen(obj.savedAt)+'?\n\nТо, что сейчас в этом браузере, будет заменено.'))return;
+    if(!await отложитьМестноеПередЗаменой()&&!confirm('Не вышло сохранить нынешнее состояние в облако — если продолжить, оно останется только в файлах, что ты скачал.\n\nВсё равно восстановить?')) return;
     let bad=0;
     keys.forEach(k=>{ try{ localStorage.setItem(k,obj.data[k]); }catch(e){ bad++; } });
     if(bad) alert('Не записалось: '+bad+' из '+keys.length+'. Скорее всего не хватает места на диске.');
@@ -3432,6 +3438,7 @@ async function restoreBackup(input){
   }
   const when=rec.savedAt?ozonWhen(rec.savedAt):'без даты';
   if(!confirm('Это файл состояния с Google Диска от '+when+'.\n\nВосстановить из него? Ключи Ozon в таком файле не хранятся — их нужно будет ввести заново.'))return;
+  if(!await отложитьМестноеПередЗаменой()&&!confirm('Не вышло сохранить нынешнее состояние в облако — если продолжить, оно останется только в файлах, что ты скачал.\n\nВсё равно восстановить?')) return;
   const got=applyStateFile(rec);
   пометитьВосстановление();
   alert('Восстановлено: '+(got.join(', ')||'данные')+'. Сейчас перезагружу страницу.');
@@ -3769,6 +3776,9 @@ async function openCloudSnaps(){
 async function restoreSnapshot(snap){
   const box=document.getElementById('cloud-snaps');
   if(!confirm('Взять снимок '+snap.replace(/^snap-/,'')+' и заменить им данные в этом браузере?\n\nСнимки в облаке останутся на месте.')) return;
+  if(box) box.innerHTML='<div style="font-size:12px;color:var(--muted)">откладываю нынешнее в историю…</div>';
+  if(!await отложитьМестноеПередЗаменой()
+     &&!confirm('Не вышло сохранить нынешнее состояние в облако — если продолжить, оно останется только в скачанном файле.\n\nВсё равно восстановить?')) return;
   if(box) box.innerHTML='<div style="font-size:12px;color:var(--muted)">восстанавливаю…</div>';
   try{
     const ответ=await driveRead(snap);
@@ -5355,6 +5365,60 @@ function saveWarn(msg){
   }
   el.textContent='⚠ '+msg;
 }
+/* Спор показываем прямо на экране и до решения: обе копии с датой и составом, и обе
+   остаются целыми. Молчаливого «победил кто-то» быть не должно — ни в чью сторону. */
+function рисоватьКонфликт(){
+  const к=конфликт();
+  let el=document.getElementById('conflict-bar');
+  if(!к){ if(el) el.remove(); return; }
+  if(!el){
+    el=document.createElement('div');
+    el.id='conflict-bar';
+    el.style.cssText='position:sticky;top:0;z-index:100;padding:10px 14px;background:rgba(224,107,107,0.14);'
+      +'border-bottom:1px solid rgba(224,107,107,0.45);color:var(--text);font-size:12px;line-height:1.5';
+    document.body.prepend(el);
+  }
+  const состав=и=>i_состав(и);
+  el.innerHTML='<b style="color:var(--red)">Две разные копии данных</b> — '
+    +(к.причина==='беднее'?('в облаке полнее: '+(к.почему||'')):'в облаке правили от другой версии')
+    +'. Пока не выберешь, в облако ничего не пишу.'
+    +'<div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:6px">'
+    +'<div><b>В облаке</b>'+(к.облако&&к.облако.rev?' · версия '+к.облако.rev:'')
+      +'<br><span style="color:var(--muted)">'+(к.облако&&к.облако.savedAt?ozonWhen(к.облако.savedAt):'дата неизвестна')
+      +'<br>'+состав(к.облако&&к.облако.итоги)+'</span></div>'
+    +'<div><b>Здесь, в браузере</b><br><span style="color:var(--muted)">'
+      +(к.моё&&к.моё.savedAt?ozonWhen(к.моё.savedAt):'сейчас')+'<br>'+состав(к.моё&&к.моё.итоги)+'</span></div>'
+    +'</div>'
+    +'<div style="display:flex;gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap">'
+    +'<button class="btn" onclick="решитьКонфликт(\'облако\')">взять облачную</button>'
+    +'<button class="btn" onclick="решитьКонфликт(\'моё\')">оставить мою</button>'
+    +'<span style="color:var(--muted)">обе копии сохранятся в истории снимков — любую можно вернуть</span></div>';
+}
+function i_состав(и){
+  if(!и) return 'состав неизвестен';
+  return 'отправок '+(и.отправок??'?')+' · магазинов '+(и.магазинов??'?')+' · товаров '+(и.товаров??'?');
+}
+/** Решение человека. В обе стороны сперва кладём местную копию в историю — чтобы «взять
+ *  облачную» не означало «стереть свою работу без следа». */
+async function решитьКонфликт(чьё){
+  const el=document.getElementById('conflict-bar');
+  if(el) el.insertAdjacentHTML('beforeend','<div id="conflict-wait" style="margin-top:6px;color:var(--muted)">работаю…</div>');
+  try{
+    if(чьё==='моё'){
+      const r=await saveToCloud({force:true,решаем:true});
+      if(r&&r.ok){ снятьКонфликт(); alert('Твоя копия записана в облако, прежняя осталась в истории.'); }
+      else alert('Не вышло записать: '+((r&&(r.почему||r.ошибка))||'нет связи')+'. Попробуй ещё раз.');
+      return;
+    }
+    await saveToCloud({вбок:true,решаем:true});   // своё — в историю, текущим не делаем
+    снятьКонфликт();
+    try{ localStorage.removeItem(LS_LOCAL_WINS); }catch(e){}
+    запомнитьБазу(null);                          // следующая загрузка возьмёт облачное
+    alert('Беру облачную копию. Твоя сохранена в истории снимков. Сейчас перезагружу страницу.');
+    location.reload();
+  }catch(e){ alert('Не вышло: '+e.message); }
+  finally{ const w=document.getElementById('conflict-wait'); if(w) w.remove(); }
+}
 function loadLocal(){
   let loadedAny=false;
   try{
@@ -5383,8 +5447,11 @@ async function driveCall(payload){
   let r,t;
   for(let attempt=0;attempt<3;attempt++){
     try{
+      /* Испытательная папка: с ней весь обмен идёт в ozon-dashboard-проба, а боевые данные
+         не трогаются. Ставится руками в консоли, в обычной работе ключа нет. */
+      const папка=localStorage.getItem('ozon_папка')||'';
       r=await fetch(cfg.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
-        body:JSON.stringify({secret:cfg.secret||'',...payload})});
+        body:JSON.stringify({secret:cfg.secret||'',...(папка?{папка}:{}),...payload})});
     }catch(e){ throw new Error('нет связи со скриптом (проверь ссылку и доступ «все, у кого есть ссылка»)'); }
     t=await r.text();
     if(r.status!==404) break;              // 404 у Apps Script бывает разовым — пробуем ещё раз
@@ -5405,6 +5472,14 @@ async function driveCall(payload){
    заметно беднее нынешнего. Каждое сохранение кладёт НОВЫЙ снимок, прежние остаются.
    10 декабря 2026 браузер с вычищенной памятью затёр полную копию: свежесть определялась по
    часам, а у пустого браузера отметка всегда «сейчас», то есть всегда новее облачной. */
+/* Адрес скрипта закреплён в коде: после очистки браузера нужен только код доступа, а не
+   поиски ссылки и файлов на Диске. Сам код здесь не лежит — он живёт в браузере и в скрипте. */
+const АДРЕС_СКРИПТА='https://script.google.com/macros/s/AKfycbwz4jdCAnm-goNX1I0gIswaao_6kf5M1P_PkmdJlCiDy4ueahfFYZ1FXuvkDl9Z9aeb/exec';
+/* Две разные вещи, которые раньше были одной переменной:
+   «база» — версия облака, НА КОТОРОЙ стоят местные данные (её шлём при записи);
+   cloudRev — что мы прочитали последний раз.
+   Пока это было одно и то же, чтение перед записью само себя и подтверждало: baseRev всегда
+   совпадал, и проверка версии не ловила ничего. */
 const LS_CLOUD_REV='ozon_cloud_rev';
 /* Восстановление — единственный случай, когда человек сам говорит, какая копия верна.
    Без этой пометки облако сразу возвращало своё поверх восстановленного: ровно так
@@ -5417,6 +5492,25 @@ let cloudRev=null;      // версия, от которой мы правим
 let cloudSnap=null;     // имя прочитанного снимка
 let cloudLoaded=false;  // облако прочитано в этот запуск — до этого писать нельзя
 function знаемВерсию(){ const v=localStorage.getItem(LS_CLOUD_REV); return v===null?null:Number(v); }
+function запомнитьБазу(rev){ try{ if(rev===null||rev===undefined) localStorage.removeItem(LS_CLOUD_REV);
+  else localStorage.setItem(LS_CLOUD_REV,String(rev)); }catch(e){} }
+
+/* Конфликт — состояние, а не всплывашка: он переживает перезагрузку и снимается только
+   выбором человека. Пока он висит, в облако не пишем и облачное поверх местного не кладём,
+   иначе «просто перечитать» молча решало бы спор в чью-то пользу. */
+const LS_CONFLICT='ozon_conflict';
+function конфликт(){ try{ return JSON.parse(localStorage.getItem(LS_CONFLICT)||'null'); }catch(e){ return null; } }
+function поставитьКонфликт(о){ try{ localStorage.setItem(LS_CONFLICT,JSON.stringify(о)); }catch(e){} рисоватьКонфликт(); }
+function снятьКонфликт(){ try{ localStorage.removeItem(LS_CONFLICT); }catch(e){} рисоватьКонфликт(); }
+
+/* Запись в облако — по одной за раз. Своё сохранение и синхронизация соседнего кабинета
+   иначе читают одну и ту же версию и пишут по очереди, вторая поверх первой. */
+let очередьОблака=Promise.resolve();
+function вОчередь(дело){
+  const следующее=очередьОблака.then(дело,дело);
+  очередьОблака=следующее.catch(()=>{});
+  return следующее;
+}
 
 async function driveState(op,data,опции){
   if(op==='get') return driveRead((опции&&опции.snap)||null);
@@ -5441,7 +5535,8 @@ async function driveRead(snap){
       ответ.broken=true;
     }
   }
-  // Точку отсчёта двигает только чтение нынешнего снимка: читать старый — не значит править от него.
+  /* Чтение запоминает, что в облаке сейчас, но НЕ двигает базу: база — это версия, на
+     которой стоят местные данные, и меняет её только применение облачного или своя запись. */
   if(!snap&&!ответ.broken){ cloudRev=(ответ.rev===undefined?null:ответ.rev); cloudSnap=имя; cloudLoaded=true; }
   return ответ;
 }
@@ -5457,8 +5552,12 @@ function облакоСвежее(о){
 }
 
 /** Итоги снимка: по ним скрипт видит, не обеднела ли копия. */
+/* Итоги — мера богатства записи, по ней облако отказывает обедневшей. Отправки считаем по
+   ВСЕМ кабинетам: пока считались только первого, пропажу второго щит не замечал. */
 function итогиЗаписи(record){
-  return {отправок:(record.adjustments||[]).length,
+  const чужие=Object.keys(record.shops||{}).reduce((s,id)=>
+    s+((((record.shops||{})[id]||{}).adjustments)||[]).length,0);
+  return {отправок:(record.adjustments||[]).length+чужие,
           магазинов:1+Object.keys(record.shops||{}).length,
           товаров:(record.allArticles||[]).length};
 }
@@ -5470,15 +5569,43 @@ async function driveWrite(record,опции){
   for(let i=0;i<parts;i++){
     await driveCall({action:'state',op:'put',snap,part:i,parts,text:body.slice(i*DRIVE_CHUNK,(i+1)*DRIVE_CHUNK)});
   }
+  const база=опции.вбок?-1:базаДляЗаписи();   // -1 — щит от старого скрипта, см. отложитьСнимок
   const r=await driveCall({action:'state',op:'commit',snap,parts,
-    baseRev:cloudRev===null?undefined:cloudRev,
+    baseRev:база===null?undefined:база,
     итоги:итогиЗаписи(record),
+    вбок:опции.вбок?true:undefined,
     force:опции.force?true:undefined})||{};
-  if(r.ok){
+  r.snap=r.snap||snap; r.parts=r.parts||parts;
+  // «Вбок» — копия легла в историю, но текущей не стала: база от этого не меняется.
+  if(r.ok&&!r.вбок){
     cloudRev=r.rev; cloudSnap=r.snap; cloudLoaded=true;
-    try{ localStorage.setItem(LS_CLOUD_REV,String(r.rev)); }catch(e){}
+    запомнитьБазу(r.rev);
   }
   return r;
+}
+/* База для записи: версия, на которой стоят местные данные. Если её нет — пишем без
+   проверки (первый запуск или восстановление из файла), но только после удачного чтения. */
+function базаДляЗаписи(){ return знаемВерсию(); }
+
+/** Перед тем как заменить местные данные, кладём их в историю снимков: восстановление
+ *  не должно быть дорогой в один конец. Нет связи — говорим и спрашиваем. */
+async function отложитьМестноеПередЗаменой(){
+  if(!getSheetCfg()) return true;
+  try{ const r=await saveToCloud({вбок:true,решаем:true}); return !!(r&&r.ok); }
+  catch(e){ return false; }
+}
+/** Кладём снимок в историю, не делая его текущим: так местная версия, которую не приняли,
+ *  остаётся цельной копией в списке, а не россыпью частей, которую никто не прочитает. */
+async function отложитьСнимок(snap,parts,итоги){
+  try{
+    /* baseRev=-1 — защита от старого скрипта: он про «вбок» не знает и, не найдя проверки,
+       сделал бы копию ТЕКУЩЕЙ, то есть молча решил бы спор в нашу пользу. С невозможной
+       версией он вернёт отказ и ничего не тронет, а новый сначала увидит «вбок». */
+    const r=await driveCall({action:'state',op:'commit',snap,parts,вбок:true,baseRev:-1,итоги});
+    if(!r||r.вбок!==true){ cloudDiag('скрипт не умеет откладывать копии — обнови его версию в Таблице'); return null; }
+    return r;
+  }
+  catch(e){ cloudDiag('не вышло отложить местную копию: '+e.message); return null; }
 }
 
 /** Список снимков в облаке — для восстановления. Старый скрипт его не знает: вернём пусто. */
@@ -5550,7 +5677,6 @@ function cloudStatusText(){
    Отметка свежести у каждого магазина своя (shopSavedAt): общий savedAt сдвигается при
    любой записи, и без этого сохранение второго магазина выглядело бы для первого как
    «облако новее» — и откатывало бы его свежие данные. */
-let cloudAskedForce=false;   // спрашивали ли уже про перезапись более полной копии
 const CLOUD_SHOP_FIELDS=['adjustments','log','rawData','rawDataC','salesDaily','salesDailyC','leadTimes','hiddenArticles'];
 /** Разложить собранную запись по разделам: свои поля магазина — в его раздел. */
 function cloudSplitShop(record,existing){
@@ -5563,8 +5689,59 @@ function cloudSplitShop(record,existing){
     // верхний уровень принадлежит первому магазину — возвращаем ему его значения
     if(existing[f]!==undefined) record[f]=existing[f]; else delete record[f];
   });
+  const было=(existing.shops||{})[id]||{};
+  if(Array.isArray(mine.adjustments)&&!mine.adjustments.length&&(было.adjustments||[]).length)
+    mine.adjustments=поднятьКабинет(id,было.adjustments);
   record.shops={...(existing.shops||{}),[id]:mine};
   return record;
+}
+/* Поставки из записи: компактный формат или старый. Одна функция на все пути чтения —
+   раньше тот же разворот был переписан отдельно в чтении облака и в восстановлении из файла. */
+function раскрытьПоставки(о){
+  if(о&&Array.isArray(о.rawDataC)&&о.rawDataC.length) return о.rawDataC.map(a=>{
+    const fbo=a[4]||0, transit=a[5]||0, sales=a[3]||0, requested=a[7]||0, total=fbo+transit+requested;
+    return {article:a[0],cluster:a[1],rec:a[2]||0,sales,fbo,transit,requested,total,
+            days:sales>0?total/sales:99,fromProfile:a[6]===1};
+  });
+  if(о&&Array.isArray(о.rawData)&&о.rawData.length) return о.rawData;
+  return null;
+}
+/* Разделы остальных кабинетов — в их собственные ключи. Одна дверь и для чтения облака,
+   и для восстановления из файла: раньше файл поднимал второй кабинет, а чтение облака —
+   нет. Кабинет оставался пустым, а первое же сохранение уносило эту пустоту в облако:
+   так 10 декабря 2026 из записи исчезли отправки второго кабинета. */
+function применитьКабинеты(rec,опции){
+  опции=опции||{};
+  const свой=опции.ктоОткрыт===undefined?activeShopId():опции.ктоОткрыт;
+  const разделы=(rec&&rec.shops)||{};
+  const поднятые=[];
+  Object.keys(разделы).forEach(id=>{
+    if(!id||id===свой) return;                  // открытый кабинет применяется обычным путём
+    const s=разделы[id]||{};
+    // Пустой кабинет поднимаем всегда; непустой — только когда облачная линия ушла вперёд.
+    if(inShop(id,getAdjs).length&&!опции.поверхНепустого) return;
+    inShop(id,()=>{
+      if(Array.isArray(s.adjustments)&&s.adjustments.length) LS.set(LS_ADJ,JSON.stringify(s.adjustments));
+      if(Array.isArray(s.log)&&s.log.length) LS.set(LS_LOG,JSON.stringify(s.log));
+      if(s.leadTimes&&typeof s.leadTimes==='object') LS.set(LS_LEAD,JSON.stringify(s.leadTimes));
+      if(Array.isArray(s.hiddenArticles)) LS.set(LS_HIDDEN_ARTICLES,JSON.stringify(s.hiddenArticles));
+      const строки=раскрытьПоставки(s);
+      if(строки&&строки.length) LS.set(LS_RAWDATA,JSON.stringify(строки));
+      const продажи=s.salesDailyC||(s.salesDaily?compactSalesDaily(s.salesDaily):null);
+      if(продажи&&Object.keys(продажи).length) LS.set(LS_SALESDAILY,JSON.stringify(продажи));
+    });
+    поднятые.push(id);
+  });
+  return поднятые;
+}
+/* Кабинет пуст здесь, но полон в облаке — значит этот браузер его просто не загрузил.
+   Писать такую пустоту нельзя (именно так кабинет и обеднел), но и ругаться незачем:
+   облачные отправки уже на руках, поднимаем их на месте. */
+function поднятьКабинет(id,отправки){
+  inShop(id,()=>{ try{ LS.set(LS_ADJ,JSON.stringify(отправки)); }catch(e){} });
+  cloudDiag('у кабинета «'+shopName(id)+'» здесь не было отправок — поднял из облака '+отправки.length);
+  redraw();
+  return отправки;
 }
 /** Обратное: подмешать раздел магазина поверх верхнего уровня, чтобы читающий код не менялся. */
 function cloudPickShop(rec){
@@ -5580,13 +5757,16 @@ function cloudPickShop(rec){
    Поэтому для чужого пишем в облако ровно одно поле — отправки. Без этого отметка «заявка
    оформлена» осталась бы только в этом браузере, и на другом устройстве коробку оформили бы
    второй раз. */
-async function syncShopAdjs(shop){
+function syncShopAdjs(shop){ return вОчередь(()=>синхронизироватьКабинет(shop)); }
+async function синхронизироватьКабинет(shop){
   if(!shop||shop===activeShopId())return;    // свой кабинет уходит обычным сохранением
   if(!getSheetCfg())return;
   try{
     const existing=(await driveState('get')).data||{};
     const record={...existing};
     const adjs=adjsOfShop(shop), at=new Date().toISOString();
+    const былоТут=(shop===MAIN_SHOP?existing.adjustments:((existing.shops||{})[shop]||{}).adjustments)||[];
+    if(!adjs.length&&былоТут.length){ поднятьКабинет(shop,былоТут); return; }
     if(shop===MAIN_SHOP) record.adjustments=adjs;
     else record.shops={...(record.shops||{}),[shop]:{...((record.shops||{})[shop]||{}),adjustments:adjs}};
     record.shopSavedAt={...(record.shopSavedAt||{}),[shop]:at};
@@ -5596,10 +5776,16 @@ async function syncShopAdjs(shop){
     else cloudDiag('кабинет '+shopName(shop)+' не записался: '+(r&&(r.почему||(r.conflict?'в облаке копия новее':''))||'неизвестно почему'));
   }catch(e){ cloudDiag('не вышло синхронизировать кабинет '+shopName(shop)+': '+e.message); }
 }
-async function saveToCloud(опции){
+// Снаружи — одна точка входа, внутри — строго по одной записи за раз.
+function saveToCloud(опции){ return вОчередь(()=>сохранитьВОблако(опции)); }
+async function сохранитьВОблако(опции){
   опции=опции||{};
   if(!getSheetCfg())return; // синхронизация не настроена — работаем только локально
   if(shopOverride)return;   // правим чужой магазин: запись соберётся из двух кабинетов сразу
+  if(конфликт()&&!опции.решаем){
+    cloudDiag('запись отложена: не решён спор с облачной копией');
+    return {конфликт:true};
+  }
   try{
     /* Сначала читаем облако: это и свежая основа для записи, и точка отсчёта версии.
        Не прочитали — не пишем вовсе. Слепая запись и стёрла полную копию 10 декабря 2026:
@@ -5658,40 +5844,39 @@ async function saveToCloud(опции){
     const body=JSON.stringify(record);
     const sizeKB=(body.length/1024).toFixed(1);
     let r={};
-    try{ r=await driveState('put',record,{force:!!опции.force}); }
+    try{ r=await driveState('put',record,{force:!!опции.force,вбок:!!опции.вбок}); }
     catch(e){ r={ошибка:e.message}; }
     const s=document.getElementById('cloud-status');
-    /* Кто-то записал раньше нас. Молча перезаписывать нельзя: там может быть работа с
-       другого устройства. Показываем и ждём человека — перезагрузка подтянет чужое. */
-    if(r.conflict){
-      if(s){ s.textContent='в облаке новее'; s.style.color='var(--amber)'; }
-      saveWarn('В облаке копия новее твоей (версия '+r.rev+' от '+ozonWhen(r.savedAt)
-        +'). Твои изменения НЕ записаны, чтобы её не затереть. Перезагрузи страницу — подтянется облачная версия.');
-      cloudDiag('запись отклонена: в облаке версия '+r.rev+' от '+ozonWhen(r.savedAt));
-      return;
+    if(опции.вбок){        // откладывали копию перед заменой — ни статуса, ни споров
+      const легла=!!(r&&r.ok&&r.вбок===true);
+      cloudDiag(легла?('местная копия отложена в историю: '+r.snap)
+                     :'отложить копию не вышло — скрипт в Таблице старой версии');
+      return легла?r:{...r,ok:false};
     }
-    /* Снимок заметно беднее того, что лежит. Так выглядит и честное удаление, и потеря
-       памяти браузера, — отличить может только человек. */
-    if(r.refused){
-      if(s){ s.textContent='не записано'; s.style.color='var(--amber)'; }
-      cloudDiag('запись отклонена: '+r.почему);
-      const было=r.итоги||{}, стало=итогиЗаписи(record);
-      if(!cloudAskedForce&&confirm('В облаке копия полнее этой.\n\n'+r.почему
-        +'\n\nСейчас в браузере: отправок '+стало.отправок+', магазинов '+стало.магазинов+', товаров '+стало.товаров
-        +'.\nВ облаке: отправок '+(было.отправок||'?')+', магазинов '+(было.магазинов||'?')+', товаров '+(было.товаров||'?')
-        +'.\n\nЗаписать свою поверх? Прежний снимок останется в истории.')){
-        cloudAskedForce=true;
-        return saveToCloud({force:true});
-      }
-      saveWarn('Запись в облако отклонена: '+r.почему+'. В облаке осталась прежняя копия — её видно в «Резервные копии → снимки в облаке».');
-      return;
+    /* Облако не приняло запись: либо там правили от другой версии, либо наша копия заметно
+       беднее. И то и другое — спор, который решает человек, а не код: «беднее» выглядит
+       одинаково и при честном удалении, и при потере памяти браузера. Местную версию
+       откладываем целым снимком, чтобы выбор был между двумя копиями, а не копией и обрывками. */
+    if(r.conflict||r.refused){
+      const моиИтоги=итогиЗаписи(record);
+      await отложитьСнимок(r.snap,r.parts,моиИтоги);
+      поставитьКонфликт({
+        когда:new Date().toISOString(),
+        причина:r.conflict?'версия':'беднее',
+        почему:r.почему||'',
+        облако:{rev:r.rev,savedAt:r.savedAt,итоги:r.итоги||null},
+        моё:{snap:r.snap,savedAt:record.savedAt,итоги:моиИтоги}
+      });
+      if(s){ s.textContent='спор с облаком'; s.style.color='var(--amber)'; }
+      cloudDiag('запись отклонена ('+(r.conflict?'версия '+r.rev:'беднее: '+r.почему)+'), местная копия отложена: '+r.snap);
+      return r;
     }
     if(r.ok){
       if(s){s.textContent='сохранено ✓';s.style.color='var(--green)';}
       LS.set('ozon_local_saved_at',record.savedAt); // локал и облако теперь в синхроне
       let msg=`Сохранено в облако: ${sizeKB} КБ | поставки: ${record.rawDataC?record.rawDataC.length+' строк':'нет'} | продажи: ${record.salesDailyC?Object.keys(record.salesDailyC).length+' дней':'нет'}`;
       cloudDiag(msg);
-      cloudAskedForce=false;   // записалось — прежний спор исчерпан
+      снятьКонфликт();         // записалось — спорить больше не о чем
       try{ localStorage.removeItem(LS_LOCAL_WINS); }catch(e){}   // восстановленное доехало до облака
       /* Записать мало — надо убедиться, что это читается обратно. Прежний скрипт писал все
          части в один файл, затирая предыдущие: ответ был «ок», а в облаке лежал огрызок,
@@ -5753,9 +5938,17 @@ async function loadFromCloud(){
     const облВерсия=(ответ.rev===undefined||ответ.rev===null)?null:Number(ответ.rev);
     const локВерсия=знаемВерсию();
     const естьЛокально=(getAdjs().length>0)||(rawData&&rawData.length>0);
+    /* Спор не решён — ничего не применяем и базу не двигаем. Перечитать облако не значит
+       выбрать его сторону, иначе спор снимался бы сам собой при каждой перезагрузке. */
+    if(конфликт()){
+      рисоватьКонфликт();
+      cloudDiag('облако прочитано (версия '+ответ.rev+'), но спор не решён — местные данные не трогаю');
+      return;
+    }
     let cloudIsNewer=облакоСвежее({облВерсия,локВерсия,старое:ответ.старое,естьЛокально,localSavedAt,cloudSavedAt});
     if(восстановленное()&&естьЛокально){
       cloudIsNewer=false;
+      запомнитьБазу(облВерсия);   // восстановленное стоит на этой версии осознанно, спора нет
       saveWarn('Данные восстановлены из копии. Пока они не ушли в облако, местная копия главнее — '
         +'сохранение спросит, заменить ли ею облачную.');
       cloudDiag('восстановленная копия главнее облачной до первой удачной записи');
@@ -5765,12 +5958,27 @@ async function loadFromCloud(){
        которое и разрулит спор на той стороне. */
     const облОтправок=(rec.adjustments||[]).length, локОтправок=getAdjs().length;
     if(cloudIsNewer&&локВерсия!==null&&локВерсия!==облВерсия&&локОтправок>облОтправок){
-      cloudIsNewer=false;
-      saveWarn('В облаке другая версия ('+облВерсия+'), но здесь отправок больше ('+локОтправок+' против '+облОтправок
-        +') — оставил местные данные. Сохранение спросит, чью копию оставить.');
+      /* Версии разошлись, а здесь данных больше: обе стороны что-то делали. Это спор, и
+         решать его молча в чью-либо пользу нельзя — ни стереть местное, ни тихо оставить. */
+      поставитьКонфликт({
+        когда:new Date().toISOString(), причина:'версия', почему:'',
+        облако:{rev:облВерсия,savedAt:cloudSavedAt,
+                итоги:{отправок:облОтправок,магазинов:1+Object.keys(rec.shops||{}).length,товаров:(rec.allArticles||[]).length}},
+        моё:{snap:null,savedAt:localSavedAt,
+             итоги:{отправок:локОтправок,магазинов:getShops().length,товаров:ALL_ARTICLES.length}}
+      });
+      cloudDiag('спор: в облаке версия '+облВерсия+' ('+облОтправок+' отправок), здесь '+локОтправок);
+      return;
     }
     // Запомним, от какого снимка живём: по нему следующая запись докажет, что не затирает чужое.
-    if(cloudIsNewer&&облВерсия!==null){ try{ localStorage.setItem(LS_CLOUD_REV,String(облВерсия)); }catch(e){} }
+    if(cloudIsNewer&&облВерсия!==null) запомнитьБазу(облВерсия);
+    /* Облако — запись обо ВСЕХ кабинетах. Раньше применялся только раздел открытого, и
+       второй кабинет после чистки браузера так и оставался пустым. */
+    const поднятые=применитьКабинеты(rec,{поверхНепустого:cloudIsNewer});
+    if(поднятые.length){
+      cloudDiag('из облака поднял кабинеты: '+поднятые.map(shopName).join(', '));
+      redraw();
+    }
     // Свежесть облака: применяем облачные adjustments/boxes/log ТОЛЬКО если облако новее.
     if(cloudIsNewer){
       if(rec.adjustments&&rec.adjustments.length>0)LS.set(LS_ADJ,JSON.stringify(rec.adjustments));
@@ -5817,15 +6025,7 @@ async function loadFromCloud(){
     refreshFocus();
     priorityFilters.articles=new Set(FOCUS);
     // Восстанавливаем данные поставок — компактный формат rawDataC или старый rawData
-    let restoredRaw=null;
-    if(rec.rawDataC&&rec.rawDataC.length>0){
-      restoredRaw=rec.rawDataC.map(a=>{
-        const fbo=a[4]||0, transit=a[5]||0, sales=a[3]||0, requested=a[7]||0, total=fbo+transit+requested;
-        return {article:a[0],cluster:a[1],rec:a[2]||0,sales,fbo,transit,requested,total,days:sales>0?total/sales:99,fromProfile:a[6]===1};
-      });
-    }else if(rec.rawData&&rec.rawData.length>0){
-      restoredRaw=rec.rawData; // обратная совместимость со старым форматом
-    }
+    const restoredRaw=раскрытьПоставки(rec);
     if(restoredRaw){
       // Защита по ВРЕМЕНИ: облачные поставки применяем только если облако новее локального
       // изменения. Иначе старый файл из облака (даже если в нём больше строк) откатит свежий локальный.
@@ -8229,6 +8429,7 @@ document.getElementById('fileInput').addEventListener('change',e=>{if(e.target.f
   // не дожидаясь, пока Ozon покажет их в своих цифрах. Возвращаем такие в учёт.
   const backInPlay=undoEarlyArrivals()+undoNotHandedOver()+undoNotHandedOver('ozon_fix_requested_rule');
   if(backInPlay) setTimeout(()=>saveWarn('вернул в учёт отправок: '+backInPlay+' — они были списаны как приехавшие, хотя Ozon их ещё не принял'),300);
+  рисоватьКонфликт();   // спор пережил перезагрузку — покажем его до всякой записи
   askPersistentStorage().then(()=>{ if(document.getElementById('backup-file')) redraw(); });
   measureStorage();      // сколько занято — видно сразу, а не после жалобы на пропажу
   setTimeout(()=>{ autoSyncOnOpen(); },1200);   // тихая сверка с Ozon, не мешая первой отрисовке
