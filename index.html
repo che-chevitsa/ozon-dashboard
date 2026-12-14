@@ -500,7 +500,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   <header>
     <h1>supply.dashboard</h1>
     <span class="tag">ozon FBO/FBS</span>
-    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.250</span>
+    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.251</span>
     <span id="shop-wrap"></span>
     <div class="header-right" id="reset-wrap" style="display:none">
       <div class="period-tabs">
@@ -2074,10 +2074,13 @@ async function checkDrive(){
 }
 function sheetCfgHtml(){
   const cfg=getSheetCfg();
+  /* Поле кода доступно и когда уже подключено: код меняется (в скрипте сменили слово), и
+     ради этого отключаться, теряя настройки, незачем — раньше это был единственный путь. */
   if(cfg) return `<div style="font-family:var(--font);font-size:12px;color:var(--muted);margin-top:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-      <span>Google Таблица: <span style="color:var(--green)">подключена</span></span>
+      <span>Облачная память: <span style="color:var(--green)">подключена</span></span>
       <button class="btn" onclick="sheetCheckMap()">проверить колонки</button>
       <button class="btn muted" onclick="forgetSheetCfg()">отключить</button>
+      <div style="width:100%;margin-top:6px">${кодHtml('сменить код доступа — если слово в скрипте поменяли')}</div>
       <span id="sheet-map" style="font-size:12px;color:var(--muted);width:100%;line-height:1.6"></span></div>`;
   return `<details style="margin-top:14px"><summary style="cursor:pointer;font-size:12px;color:var(--muted)">Google Таблица · учёт отгрузок (не настроена)</summary>
     <div style="font-size:12px;color:var(--muted);line-height:1.6;margin:8px 0">В таблице: Расширения → Apps Script, вставь код (я дам), затем Развернуть → Веб-приложение,
