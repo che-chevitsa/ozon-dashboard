@@ -500,7 +500,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
   <header>
     <h1>supply.dashboard</h1>
     <span class="tag">ozon FBO/FBS</span>
-    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.249</span>
+    <span class="version" title="Номер сборки: растёт на единицу с каждой правкой, без переноса в старшую цифру. Сверяй с задеплоенной на GitHub">v2.250</span>
     <span id="shop-wrap"></span>
     <div class="header-right" id="reset-wrap" style="display:none">
       <div class="period-tabs">
@@ -2943,13 +2943,13 @@ async function ozonCreateSupply(){
       });
       // Строки учёта — сразу при оформлении, без даты: так упакованное видно в таблице
       // в тот же момент, а дату проставит второй проход после отгрузки.
-      try{ await sheetSend(st.order_id,true,null,shop); }catch(e){}
+      sheetSend(st.order_id,true,null,shop).catch(()=>{});   // строка учёта пишется сама, заявка её не ждёт
       // грузоместа — сразу, состав известен из плана упаковки
       const cargo=await ozonSendCargoes(st.order_id,true,shop);
       r.boxes=cargo&&cargo.count; r.cargoError=cargo&&cargo.error; r.cargoNotes=(ozonCargoState&&ozonCargoState.notes)||[];
       r.rejected=(draft.rejected||[]).map(x=>x.name+' — '+x.reasons);
       r.status='ok';
-      await syncShopAdjs(shop);   // свой кабинет сохранится обычным путём ниже
+      syncShopAdjs(shop);         // уходит в очередь и живёт сам; свой кабинет сохранится обычным путём
     }catch(e){ r.status='err'; r.error=e.message; }
     redraw();
   }
@@ -5450,9 +5450,19 @@ async function driveCall(payload){
       /* Испытательная папка: с ней весь обмен идёт в ozon-dashboard-проба, а боевые данные
          не трогаются. Ставится руками в консоли, в обычной работе ключа нет. */
       const папка=localStorage.getItem('ozon_папка')||'';
-      r=await fetch(cfg.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
-        body:JSON.stringify({secret:cfg.secret||'',...(папка?{папка}:{}),...payload})});
-    }catch(e){ throw new Error('нет связи со скриптом (проверь ссылку и доступ «все, у кого есть ссылка»)'); }
+      /* Предел ожидания. Записи идут строго одна за другой, и без него одна зависшая
+         просьба остановила бы и сохранения, и оформление заявок — навсегда. */
+      const сторож=new AbortController();
+      const будильник=setTimeout(()=>сторож.abort(),120000);
+      try{
+        r=await fetch(cfg.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
+          signal:сторож.signal,
+          body:JSON.stringify({secret:cfg.secret||'',...(папка?{папка}:{}),...payload})});
+      } finally { clearTimeout(будильник); }
+    }catch(e){
+      if(e&&e.name==='AbortError') throw new Error('скрипт не ответил за две минуты — попробуй ещё раз');
+      throw new Error('нет связи со скриптом (проверь ссылку и доступ «все, у кого есть ссылка»)');
+    }
     t=await r.text();
     if(r.status!==404) break;              // 404 у Apps Script бывает разовым — пробуем ещё раз
     await new Promise(x=>setTimeout(x,800*(attempt+1)));
@@ -5757,9 +5767,16 @@ function cloudPickShop(rec){
    Поэтому для чужого пишем в облако ровно одно поле — отправки. Без этого отметка «заявка
    оформлена» осталась бы только в этом браузере, и на другом устройстве коробку оформили бы
    второй раз. */
-function syncShopAdjs(shop){ return вОчередь(()=>синхронизироватьКабинет(shop)); }
+/* Решаем ДО очереди: для своего кабинета делать нечего, и вставать за чужими записями
+   незачем. Пока проверка стояла внутри очереди, оформление заявки ждало все накопившиеся
+   сохранения — одна заявка уходила, дальше всё замирало на минуты. */
+function syncShopAdjs(shop){
+  if(!shop||shop===activeShopId()) return Promise.resolve();
+  if(!getSheetCfg()) return Promise.resolve();
+  return вОчередь(()=>синхронизироватьКабинет(shop));
+}
 async function синхронизироватьКабинет(shop){
-  if(!shop||shop===activeShopId())return;    // свой кабинет уходит обычным сохранением
+  if(!shop||shop===activeShopId())return;
   if(!getSheetCfg())return;
   try{
     const existing=(await driveState('get')).data||{};
@@ -5776,8 +5793,17 @@ async function синхронизироватьКабинет(shop){
     else cloudDiag('кабинет '+shopName(shop)+' не записался: '+(r&&(r.почему||(r.conflict?'в облаке копия новее':''))||'неизвестно почему'));
   }catch(e){ cloudDiag('не вышло синхронизировать кабинет '+shopName(shop)+': '+e.message); }
 }
-// Снаружи — одна точка входа, внутри — строго по одной записи за раз.
-function saveToCloud(опции){ return вОчередь(()=>сохранитьВОблако(опции)); }
+/* Снаружи — одна точка входа, внутри — строго по одной записи за раз. Одно полное
+   сохранение — это чтение и запись всей записи кусками, полминуты работы. Поэтому
+   обычные автосохранения не выстраиваются в хвост: пока одно идёт, все пришедшие
+   просьбы сливаются в ОДНО догоняющее — состояние всё равно пишется целиком. */
+let ждётСохранение=null;
+function saveToCloud(опции){
+  if(опции) return вОчередь(()=>сохранитьВОблако(опции));   // осознанная запись ждёт своей очереди
+  if(ждётСохранение) return ждётСохранение;
+  ждётСохранение=вОчередь(()=>{ ждётСохранение=null; return сохранитьВОблако({}); });
+  return ждётСохранение;
+}
 async function сохранитьВОблако(опции){
   опции=опции||{};
   if(!getSheetCfg())return; // синхронизация не настроена — работаем только локально
